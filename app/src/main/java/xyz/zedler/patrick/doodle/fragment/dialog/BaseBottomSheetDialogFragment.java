@@ -33,26 +33,27 @@ import android.view.Window;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.graphics.ColorUtils;
+import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat.Type;
 import com.google.android.material.bottomsheet.BottomSheetBehavior;
 import com.google.android.material.bottomsheet.BottomSheetBehavior.BottomSheetCallback;
-import com.google.android.material.bottomsheet.CustomBottomSheetDialog;
-import com.google.android.material.bottomsheet.CustomBottomSheetDialogFragment;
+import com.google.android.material.bottomsheet.BottomSheetDialog;
+import com.google.android.material.bottomsheet.BottomSheetDialogFragment;
 import xyz.zedler.patrick.doodle.R;
 import xyz.zedler.patrick.doodle.activity.MainActivity;
 import xyz.zedler.patrick.doodle.util.ResUtil;
 import xyz.zedler.patrick.doodle.util.UiUtil;
 import xyz.zedler.patrick.doodle.util.ViewUtil;
 
-public class BaseBottomSheetDialogFragment extends CustomBottomSheetDialogFragment {
+public class BaseBottomSheetDialogFragment extends BottomSheetDialogFragment {
 
   private MainActivity activity;
-  private CustomBottomSheetDialog dialog;
+  private BottomSheetDialog dialog;
   private View decorView;
   private ViewUtil viewUtil;
-  private boolean lightNavBar;
   private int backgroundColor;
+  private int currentInsetTop;
   private FullWidthListener fullWidthListener;
 
   @Override
@@ -66,19 +67,22 @@ public class BaseBottomSheetDialogFragment extends CustomBottomSheetDialogFragme
   @NonNull
   @Override
   public Dialog onCreateDialog(@Nullable Bundle savedInstanceState) {
-    dialog = new CustomBottomSheetDialog(requireContext());
+    dialog = new BottomSheetDialog(requireContext(), getTheme());
     dialog.setDismissWithAnimation(true);
 
-    if (dialog.getWindow() == null) {
+    Window window = dialog.getWindow();
+    if (window == null) {
       return dialog;
     }
-    decorView = dialog.getWindow().getDecorView();
+    UiUtil.layoutEdgeToEdge(window);
+
+    decorView = window.getDecorView();
     decorView.getViewTreeObserver().addOnGlobalLayoutListener(
         new ViewTreeObserver.OnGlobalLayoutListener() {
           @Override
           public void onGlobalLayout() {
-            ViewGroup container = dialog.findViewById(R.id.container);
-            View sheet = dialog.findViewById(R.id.design_bottom_sheet);
+            ViewGroup container = dialog.findViewById(com.google.android.material.R.id.container);
+            View sheet = dialog.findViewById(com.google.android.material.R.id.design_bottom_sheet);
             if (container == null || sheet == null) {
               return;
             }
@@ -101,55 +105,55 @@ public class BaseBottomSheetDialogFragment extends CustomBottomSheetDialogFragme
               fullWidthListener.onKnowIfFullWidth(isFullWidth);
             }
 
-            ViewCompat.setOnApplyWindowInsetsListener(decorView, (view, insets) -> {
-              int insetTop = insets.getInsets(Type.systemBars()).top;
-              int insetBottom = insets.getInsets(Type.systemBars()).bottom;
-
-              layoutEdgeToEdge(dialog.getWindow(), insetBottom);
-
-              if (lightNavBar) {
-                // Below API 30 it does not work for non-gesture if we take the normal method
-                UiUtil.setLightNavigationBar(sheet, true);
+            // Register a single BottomSheetCallback outside the insets listener
+            behavior.addBottomSheetCallback(new BottomSheetCallback() {
+              @Override
+              public void onStateChanged(@NonNull View bottomSheet, int newState) {
+                updateCornerRadii(bottomSheet, currentInsetTop, isFullWidth, radius, background);
               }
 
+              @Override
+              public void onSlide(@NonNull View bottomSheet, float slideOffset) {
+                updateCornerRadii(bottomSheet, currentInsetTop, isFullWidth, radius, background);
+              }
+            });
+
+            // Handle all system bar and IME insets on decorView without overwriting BottomSheetDialog's listener on sheet
+            ViewCompat.setOnApplyWindowInsetsListener(decorView, (view, insets) -> {
+              Insets systemBars = insets.getInsets(Type.systemBars() | Type.displayCutout());
+              int insetTop = systemBars.top;
+              int insetBottom = systemBars.bottom;
+              currentInsetTop = insetTop;
+
+              layoutEdgeToEdge(window, insetBottom);
               applyBottomInset(insetBottom);
 
               if (!isFullWidth) {
                 // Don't let the sheet go below the status bar
-                container.setPadding(0, insetTop, 0, 0);
+                container.setPadding(systemBars.left, insetTop, systemBars.right, 0);
+              } else {
+                container.setPadding(systemBars.left, 0, systemBars.right, 0);
               }
 
-              behavior.addBottomSheetCallback(new BottomSheetCallback() {
-                @Override
-                public void onStateChanged(@NonNull View bottomSheet, int newState) {
-                  updateCornerRadii(bottomSheet, insetTop, isFullWidth, radius, background);
-                }
-
-                @Override
-                public void onSlide(@NonNull View bottomSheet, float slideOffset) {
-                  updateCornerRadii(bottomSheet, insetTop, isFullWidth, radius, background);
-                }
-              });
-
-              return insets;
-            });
-
-            ViewCompat.setOnApplyWindowInsetsListener(sheet, (view, insets) -> {
               int insetImeBottom = insets.getInsets(Type.ime()).bottom;
-              int insetNavBottom = insets.getInsets(Type.systemBars()).bottom;
               boolean isImeVisible = insets.isVisible(Type.ime());
-              view.setPadding(
-                  view.getPaddingLeft(),
-                  view.getPaddingTop(),
-                  view.getPaddingRight(),
-                  isImeVisible ? insetImeBottom - insetNavBottom : insetImeBottom
+              int sheetBottomPadding = isImeVisible
+                  ? Math.max(0, insetImeBottom - insetBottom)
+                  : 0;
+              sheet.setPadding(
+                  sheet.getPaddingLeft(),
+                  sheet.getPaddingTop(),
+                  sheet.getPaddingRight(),
+                  sheetBottomPadding
               );
               behavior.setSkipCollapsed(isImeVisible);
               behavior.setPeekHeight(
                   isImeVisible ? BottomSheetBehavior.PEEK_HEIGHT_AUTO : peekHeightHalf
               );
+
               return insets;
             });
+            ViewCompat.requestApplyInsets(decorView);
 
             if (decorView.getViewTreeObserver().isAlive()) {
               ViewUtil.removeOnGlobalLayoutListener(decorView, this);
@@ -163,8 +167,8 @@ public class BaseBottomSheetDialogFragment extends CustomBottomSheetDialogFragme
   private void updateCornerRadii(
       View bottomSheet, int insetTop, boolean isFullWidth, int radius, PaintDrawable background
   ) {
-    if (bottomSheet.getTop() < insetTop && isFullWidth) {
-      float fraction = (float) bottomSheet.getTop() / (float) insetTop;
+    if (insetTop > 0 && bottomSheet.getTop() < insetTop && isFullWidth) {
+      float fraction = Math.max(0f, (float) bottomSheet.getTop() / (float) insetTop);
       setCornerRadius(background, radius * fraction);
     } else if (bottomSheet.getTop() != 0 && isFullWidth) {
       setCornerRadius(background, radius);
@@ -176,19 +180,33 @@ public class BaseBottomSheetDialogFragment extends CustomBottomSheetDialogFragme
   }
 
   private void layoutEdgeToEdge(Window window, int insetBottom) {
+    if (!isAdded()) {
+      return;
+    }
     boolean isOrientationPortraitOrNavAtBottom =
         UiUtil.isOrientationPortrait(requireContext()) || insetBottom > 0;
     boolean isDarkModeActive = UiUtil.isDarkModeActive(requireContext());
 
+    // Always set light/dark nav bar icon contrast explicitly via WindowInsetsControllerCompat
+    UiUtil.setLightNavigationBar(
+        window, !isDarkModeActive && isOrientationPortraitOrNavAtBottom
+    );
+    UiUtil.setLightStatusBar(window, !isDarkModeActive);
+
+    // On Android 15+ (API 35+), edge-to-edge is system-enforced and bar color setters are no-ops
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+      window.setNavigationBarContrastEnforced(false);
+      return;
+    }
+
     int colorScrim = ColorUtils.setAlphaComponent(backgroundColor, (int) (0.7f * 255));
 
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) { // 29
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) { // 29-34
       window.setStatusBarColor(Color.TRANSPARENT);
       if (UiUtil.isNavigationModeGesture(requireContext())) {
         window.setNavigationBarColor(Color.TRANSPARENT);
         window.setNavigationBarContrastEnforced(true);
       } else {
-        lightNavBar = !isDarkModeActive && isOrientationPortraitOrNavAtBottom;
         if (isOrientationPortraitOrNavAtBottom) {
           window.setNavigationBarColor(colorScrim);
         } else {
@@ -202,7 +220,6 @@ public class BaseBottomSheetDialogFragment extends CustomBottomSheetDialogFragme
       }
     } else if (Build.VERSION.SDK_INT == Build.VERSION_CODES.P) { // 28
       window.setStatusBarColor(Color.TRANSPARENT);
-      lightNavBar = !isDarkModeActive && isOrientationPortraitOrNavAtBottom;
       if (isOrientationPortraitOrNavAtBottom) {
         window.setNavigationBarColor(colorScrim);
       } else {
@@ -213,9 +230,8 @@ public class BaseBottomSheetDialogFragment extends CustomBottomSheetDialogFragme
             ResUtil.getColor(activity, R.attr.colorOutlineVariant)
         );
       }
-    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) { // 26
+    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) { // 26-27
       window.setStatusBarColor(Color.TRANSPARENT);
-      lightNavBar = !isDarkModeActive && isOrientationPortraitOrNavAtBottom;
       if (isOrientationPortraitOrNavAtBottom) {
         window.setNavigationBarColor(colorScrim);
       } else {
@@ -223,7 +239,7 @@ public class BaseBottomSheetDialogFragment extends CustomBottomSheetDialogFragme
             isDarkModeActive ? UiUtil.SCRIM_DARK_DIALOG : UiUtil.SCRIM_LIGHT_DIALOG
         );
       }
-    } else  { // down to 21
+    } else { // down to 21
       if (isOrientationPortraitOrNavAtBottom) {
         window.setNavigationBarColor(isDarkModeActive ? colorScrim : UiUtil.SCRIM);
       } else {

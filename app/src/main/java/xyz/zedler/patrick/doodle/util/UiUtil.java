@@ -38,6 +38,8 @@ import android.view.WindowMetrics;
 import androidx.annotation.Dimension;
 import androidx.annotation.NonNull;
 import androidx.annotation.StyleRes;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import com.google.android.material.color.DynamicColors;
 import com.google.android.material.color.DynamicColorsOptions;
 import com.google.android.material.color.HarmonizedColors;
@@ -55,18 +57,27 @@ public class UiUtil {
   public static final int SCRIM_LIGHT_DIALOG = 0xFF666666;
 
   public static void layoutEdgeToEdge(Window window) {
-    if (Build.VERSION.SDK_INT >= VERSION_CODES.R) {
-      window.setDecorFitsSystemWindows(false);
-    } else {
-      int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
-      View decorView = window.getDecorView();
-      decorView.setSystemUiVisibility(decorView.getSystemUiVisibility() | flags);
+    if (window != null) {
+      WindowCompat.setDecorFitsSystemWindows(window, false);
     }
   }
 
+  public static void setLightNavigationBar(@NonNull Window window, boolean isLight) {
+    WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(
+        window, window.getDecorView()
+    );
+    controller.setAppearanceLightNavigationBars(isLight);
+  }
+
+  public static void setLightStatusBar(@NonNull Window window, boolean isLight) {
+    WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(
+        window, window.getDecorView()
+    );
+    controller.setAppearanceLightStatusBars(isLight);
+  }
+
   public static void setLightNavigationBar(@NonNull View view, boolean isLight) {
-    if (Build.VERSION.SDK_INT >= VERSION_CODES.S && view.getWindowInsetsController() != null) {
-      // API is already available in R but very buggy
+    if (Build.VERSION.SDK_INT >= VERSION_CODES.R && view.getWindowInsetsController() != null) {
       view.getWindowInsetsController().setSystemBarsAppearance(
           isLight ? WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS : 0,
           WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
@@ -83,8 +94,7 @@ public class UiUtil {
   }
 
   public static void setLightStatusBar(@NonNull View view, boolean isLight) {
-    if (Build.VERSION.SDK_INT >= VERSION_CODES.S && view.getWindowInsetsController() != null) {
-      // API is already available in R but very buggy
+    if (Build.VERSION.SDK_INT >= VERSION_CODES.R && view.getWindowInsetsController() != null) {
       view.getWindowInsetsController().setSystemBarsAppearance(
           isLight ? WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS : 0,
           WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS

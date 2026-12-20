@@ -19,11 +19,13 @@
 
 package xyz.zedler.patrick.doodle.view;
 
+import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.util.AttributeSet;
+import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -149,9 +151,13 @@ public class FormattedTextView extends LinearLayout {
     textView.setLayoutParams(getVerticalLayoutParams(16, 16));
     textView.setTextColor(ResUtil.getColor(context, R.attr.colorPrimary));
     textView.setText(text);
-    textView.setOnClickListener(
-        v -> context.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(link)))
-    );
+    textView.setOnClickListener(v -> {
+      try {
+        context.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(link)));
+      } catch (ActivityNotFoundException e) {
+        Log.w("FormattedTextView", "No activity found to open link: " + link, e);
+      }
+    });
     return textView;
   }
 

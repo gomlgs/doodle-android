@@ -23,11 +23,8 @@ import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.ObjectAnimator;
 import android.annotation.SuppressLint;
-import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.content.res.Configuration;
-import android.content.res.Resources;
 import android.graphics.drawable.LayerDrawable;
 import android.os.Build;
 import android.os.Build.VERSION_CODES;
@@ -57,16 +54,19 @@ public class LauncherActivity extends MainActivity {
         .checkForMigrations()
         .getSharedPrefs();
 
-    if (Build.VERSION.SDK_INT >= VERSION_CODES.S_V2) {
+    if (Build.VERSION.SDK_INT >= VERSION_CODES.S) {
       super.onCreate(bundle);
 
       getSplashScreen().setOnExitAnimationListener(view -> {
         Instant startTime = view.getIconAnimationStart();
+        long delay = 0L;
+        if (startTime != null) {
+          long elapsed = startTime.until(Instant.now(), ChronoUnit.MILLIS);
+          delay = Math.max(0L, 1000L - elapsed);
+        }
         ObjectAnimator animator = ObjectAnimator.ofFloat(view, "alpha", 0);
         animator.setDuration(300);
-        animator.setStartDelay(
-            startTime != null ? 1000 - startTime.until(Instant.now(), ChronoUnit.MILLIS) : 0
-        );
+        animator.setStartDelay(delay);
         animator.addListener(new AnimatorListenerAdapter() {
           @Override
           public void onAnimationEnd(@NonNull Animator animation, boolean isReverse) {
@@ -77,26 +77,10 @@ public class LauncherActivity extends MainActivity {
       });
     } else {
       // DARK MODE
-
       int modeNight = sharedPrefs.getInt(PREF.UI_MODE, DEF.UI_MODE);
-      int uiMode = getResources().getConfiguration().uiMode;
-      switch (modeNight) {
-        case AppCompatDelegate.MODE_NIGHT_NO:
-          uiMode = Configuration.UI_MODE_NIGHT_NO;
-          break;
-        case AppCompatDelegate.MODE_NIGHT_YES:
-          uiMode = Configuration.UI_MODE_NIGHT_YES;
-          break;
-      }
       AppCompatDelegate.setDefaultNightMode(modeNight);
-      // Apply config to resources
-      Resources resBase = getBaseContext().getResources();
-      Configuration configBase = resBase.getConfiguration();
-      configBase.uiMode = uiMode;
-      resBase.updateConfiguration(configBase, resBase.getDisplayMetrics());
 
       // THEME
-
       UiUtil.setTheme(this, sharedPrefs);
 
       if (bundle == null) {
@@ -127,38 +111,15 @@ public class LauncherActivity extends MainActivity {
     }
   }
 
-  @Override
-  protected void attachBaseContext(Context base) {
-    if (Build.VERSION.SDK_INT >= 31) {
-      super.attachBaseContext(base);
-      return;
-    }
-    SharedPreferences sharedPrefs = new PrefsUtil(base).checkForMigrations().getSharedPrefs();
-    // Night mode
-    int modeNight = sharedPrefs.getInt(PREF.UI_MODE, DEF.UI_MODE);
-    int uiMode = base.getResources().getConfiguration().uiMode;
-    switch (modeNight) {
-      case AppCompatDelegate.MODE_NIGHT_NO:
-        uiMode = Configuration.UI_MODE_NIGHT_NO;
-        break;
-      case AppCompatDelegate.MODE_NIGHT_YES:
-        uiMode = Configuration.UI_MODE_NIGHT_YES;
-        break;
-    }
-    AppCompatDelegate.setDefaultNightMode(modeNight);
-    // Apply config to resources
-    Resources resources = base.getResources();
-    Configuration config = resources.getConfiguration();
-    config.uiMode = uiMode;
-    resources.updateConfiguration(config, resources.getDisplayMetrics());
-    super.attachBaseContext(base.createConfigurationContext(config));
-  }
-
   private void startNewMainActivity() {
     Intent intent = new Intent(this, MainActivity.class);
     intent.addCategory(Intent.CATEGORY_LAUNCHER);
     startActivity(intent);
-    overridePendingTransition(0, R.anim.fade_out);
+    if (Build.VERSION.SDK_INT >= VERSION_CODES.UPSIDE_DOWN_CAKE) {
+      overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, R.anim.fade_out);
+    } else {
+      overridePendingTransition(0, R.anim.fade_out);
+    }
     finish();
   }
 }

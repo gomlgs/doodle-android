@@ -94,7 +94,7 @@
 
         </LinearLayout>
 
-        <com.google.android.material.slider.CustomSlider
+        <com.google.android.material.slider.Slider
           android:id="@+id/slider_size_scale"
           style="@style/Widget.Doodle.Slider"
           android:layout_marginStart="43dp"
@@ -133,7 +133,7 @@
 
         </LinearLayout>
 
-        <com.google.android.material.slider.CustomSlider
+        <com.google.android.material.slider.Slider
           android:id="@+id/slider_size_zoom"
           style="@style/Widget.Doodle.Slider"
           android:layout_marginStart="43dp"
@@ -168,7 +168,7 @@
 
         </LinearLayout>
 
-        <com.google.android.material.slider.CustomSlider
+        <com.google.android.material.slider.Slider
           android:id="@+id/slider_size_zoom_rotation"
           style="@style/Widget.Doodle.Slider"
           android:layout_marginStart="43dp"
@@ -277,7 +277,7 @@
 
           </LinearLayout>
 
-          <com.google.android.material.slider.CustomSlider
+          <com.google.android.material.slider.Slider
             android:id="@+id/slider_size_zoom_damping"
             style="@style/Widget.Doodle.Slider"
             android:layout_marginStart="27dp"
@@ -395,7 +395,7 @@
 
         </LinearLayout>
 
-        <com.google.android.material.slider.CustomSlider
+        <com.google.android.material.slider.Slider
           android:id="@+id/slider_size_zoom_duration"
           style="@style/Widget.Doodle.Slider"
           android:layout_marginStart="43dp"

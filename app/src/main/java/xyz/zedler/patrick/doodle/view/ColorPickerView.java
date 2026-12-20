@@ -23,6 +23,7 @@ import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.Color;
 import android.util.AttributeSet;
+import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.view.ViewTreeObserver.OnGlobalLayoutListener;
@@ -30,13 +31,11 @@ import android.widget.FrameLayout;
 import androidx.annotation.ColorInt;
 import xyz.zedler.patrick.doodle.databinding.ViewColorPickerBinding;
 import xyz.zedler.patrick.doodle.util.HapticUtil;
-import xyz.zedler.patrick.doodle.util.UiUtil;
 import xyz.zedler.patrick.doodle.util.ViewUtil;
 
 public class ColorPickerView extends FrameLayout {
 
   private ViewColorPickerBinding binding;
-  private boolean isRtl;
   private final float[] currentColorHsv = new float[3];
   private HapticUtil hapticUtil;
 
@@ -55,22 +54,35 @@ public class ColorPickerView extends FrameLayout {
     binding = ViewColorPickerBinding.inflate(
         LayoutInflater.from(context), this, true
     );
-    isRtl = UiUtil.isLayoutRtl(context);
 
     hapticUtil = new HapticUtil(context);
     hapticUtil.setEnabled(HapticUtil.areSystemHapticsTurnedOn(context));
 
     binding.imageColorPickerHue.setOnTouchListener((v, event) -> {
-      if (event.getAction() == MotionEvent.ACTION_MOVE
-          || event.getAction() == MotionEvent.ACTION_DOWN
-          || event.getAction() == MotionEvent.ACTION_UP) {
+      int action = event.getAction();
+      if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE) {
+        if (v.getParent() != null) {
+          v.getParent().requestDisallowInterceptTouchEvent(true);
+        }
+      } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+        if (v.getParent() != null) {
+          v.getParent().requestDisallowInterceptTouchEvent(false);
+        }
+      }
+      if (action == MotionEvent.ACTION_MOVE
+          || action == MotionEvent.ACTION_DOWN
+          || action == MotionEvent.ACTION_UP) {
+        int measuredHeight = binding.imageColorPickerHue.getMeasuredHeight();
+        if (measuredHeight <= 0) {
+          return true;
+        }
         float y = event.getY();
         if (y < 0) y = 0;
-        if (y > binding.imageColorPickerHue.getMeasuredHeight()) {
+        if (y > measuredHeight) {
           // to avoid jumping the cursor from bottom to top
-          y = binding.imageColorPickerHue.getMeasuredHeight() - 0.001f;
+          y = measuredHeight - 0.001f;
         }
-        float hue = 360 - 360f / binding.imageColorPickerHue.getMeasuredHeight() * y;
+        float hue = 360 - 360f / measuredHeight * y;
         if (hue == 360) hue = 0;
         setHue(hue);
 
@@ -79,8 +91,7 @@ public class ColorPickerView extends FrameLayout {
         moveCursor();
         binding.cardColorPickerColorNew.setCardBackgroundColor(getColor());
 
-        if (event.getAction() == MotionEvent.ACTION_DOWN
-            || event.getAction() == MotionEvent.ACTION_UP) {
+        if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_UP) {
           hapticUtil.tick();
         }
         return true;
@@ -89,34 +100,48 @@ public class ColorPickerView extends FrameLayout {
     });
 
     binding.viewColorPickerLuminance.setOnTouchListener((v, event) -> {
-      if (event.getAction() == MotionEvent.ACTION_MOVE
-          || event.getAction() == MotionEvent.ACTION_DOWN
-          || event.getAction() == MotionEvent.ACTION_UP) {
-        float x = event.getX(); // touch event are in dp units.
+      int action = event.getAction();
+      if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE) {
+        if (v.getParent() != null) {
+          v.getParent().requestDisallowInterceptTouchEvent(true);
+        }
+      } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+        if (v.getParent() != null) {
+          v.getParent().requestDisallowInterceptTouchEvent(false);
+        }
+      }
+      if (action == MotionEvent.ACTION_MOVE
+          || action == MotionEvent.ACTION_DOWN
+          || action == MotionEvent.ACTION_UP) {
+        int measuredWidth = binding.viewColorPickerLuminance.getMeasuredWidth();
+        int measuredHeight = binding.viewColorPickerLuminance.getMeasuredHeight();
+        if (measuredWidth <= 0 || measuredHeight <= 0) {
+          return true;
+        }
+        float x = event.getX();
         float y = event.getY();
 
         if (x < 0) {
           x = 0;
         }
-        if (x > binding.viewColorPickerLuminance.getMeasuredWidth()) {
-          x = binding.viewColorPickerLuminance.getMeasuredWidth();
+        if (x > measuredWidth) {
+          x = measuredWidth;
         }
         if (y < 0) {
           y = 0;
         }
-        if (y > binding.viewColorPickerLuminance.getMeasuredHeight()) {
-          y = binding.viewColorPickerLuminance.getMeasuredHeight();
+        if (y > measuredHeight) {
+          y = measuredHeight;
         }
 
-        setSat(1f / binding.viewColorPickerLuminance.getMeasuredWidth() * x);
-        setVal(1 - (1f / binding.viewColorPickerLuminance.getMeasuredHeight() * y));
+        setSat(1f / measuredWidth * x);
+        setVal(1 - (1f / measuredHeight * y));
 
         // update view
         moveTarget();
         binding.cardColorPickerColorNew.setCardBackgroundColor(getColor());
 
-        if (event.getAction() == MotionEvent.ACTION_DOWN
-            || event.getAction() == MotionEvent.ACTION_UP) {
+        if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_UP) {
           hapticUtil.tick();
         }
         return true;
@@ -190,6 +215,7 @@ public class ColorPickerView extends FrameLayout {
     binding.imageColorPickerCursor.setLayoutParams(layoutParams);
   }
 
+  @SuppressLint("RtlHardcoded")
   private void moveTarget() {
     if (binding == null) {
       return;
@@ -197,15 +223,11 @@ public class ColorPickerView extends FrameLayout {
     float x = getSat() * binding.viewColorPickerLuminance.getMeasuredWidth();
     float y = (1 - getVal()) * binding.viewColorPickerLuminance.getMeasuredHeight();
     FrameLayout.LayoutParams layoutParams = (FrameLayout.LayoutParams) binding.cardColorPickerTarget.getLayoutParams();
-    if (isRtl) {
-      layoutParams.rightMargin =
-          (int) (binding.viewColorPickerLuminance.getRight() + x
-              - Math.floor(binding.cardColorPickerTarget.getMeasuredWidth() / 2f));
-    } else {
-      layoutParams.leftMargin =
-          (int) (binding.viewColorPickerLuminance.getLeft() + x
-              - Math.floor(binding.cardColorPickerTarget.getMeasuredWidth() / 2f));
-    }
+    layoutParams.gravity = Gravity.TOP | Gravity.LEFT;
+    layoutParams.leftMargin =
+        (int) (binding.viewColorPickerLuminance.getLeft() + x
+            - Math.floor(binding.cardColorPickerTarget.getMeasuredWidth() / 2f));
+    layoutParams.rightMargin = 0;
     layoutParams.topMargin =
         (int) (binding.viewColorPickerLuminance.getTop() + y
             - Math.floor(binding.cardColorPickerTarget.getMeasuredHeight() / 2f));

@@ -19,9 +19,11 @@
 
 package xyz.zedler.patrick.doodle.fragment.dialog;
 
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
+import android.util.Log;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -54,7 +56,11 @@ public class TextBottomSheetDialogFragment extends BaseBottomSheetDialogFragment
         int id = item.getItemId();
         if (id == R.id.action_open_link && getViewUtil().isClickEnabled(id)) {
           performHapticClick();
-          startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(link)));
+          try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(link)));
+          } catch (ActivityNotFoundException e) {
+            Log.w(TAG, "No activity found to open link: " + link, e);
+          }
           return true;
         } else {
           return false;
@@ -80,6 +86,9 @@ public class TextBottomSheetDialogFragment extends BaseBottomSheetDialogFragment
 
   @Override
   public void applyBottomInset(int bottom) {
+    if (binding == null) {
+      return;
+    }
     LayoutParams params = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
     params.setMargins(0, 0, 0, bottom);
     binding.formattedText.setLayoutParams(params);

@@ -19,9 +19,11 @@
 
 package xyz.zedler.patrick.doodle.fragment;
 
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
+import android.util.Log;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.View.OnClickListener;
@@ -97,19 +99,15 @@ public class AboutFragment extends BaseFragment implements OnClickListener {
       activity.showChangelogBottomSheet();
       ViewUtil.startIcon(binding.imageAboutChangelog);
     } else if (id == R.id.linear_about_developer) {
-      startActivity(
-          new Intent(Intent.ACTION_VIEW, Uri.parse(getString(R.string.app_website)))
-      );
+      openUrl(getString(R.string.app_website));
     } else if (id == R.id.linear_about_vending) {
-      startActivity(
-          new Intent(Intent.ACTION_VIEW, Uri.parse(getString(R.string.app_vending)))
-      );
+      openUrl(getString(R.string.app_vending));
     } else if (id == R.id.linear_about_github) {
-      startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(getString(R.string.app_github))));
+      openUrl(getString(R.string.app_github));
     } else if (id == R.id.linear_about_translation) {
-      startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(getString(R.string.app_translate))));
+      openUrl(getString(R.string.app_translate));
     } else if (id == R.id.linear_about_privacy) {
-      startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(getString(R.string.app_privacy))));
+      openUrl(getString(R.string.app_privacy));
     } else if (id == R.id.linear_about_license_jost) {
       ViewUtil.startIcon(binding.imageAboutLicenseJost);
       activity.showTextBottomSheet(
@@ -129,6 +127,14 @@ public class AboutFragment extends BaseFragment implements OnClickListener {
           R.string.license_material_icons,
           R.string.license_material_icons_link
       );
+    }
+  }
+
+  private void openUrl(String url) {
+    try {
+      startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+    } catch (ActivityNotFoundException e) {
+      Log.w("AboutFragment", "No activity found to open URL: " + url, e);
     }
   }
 }

@@ -27,6 +27,7 @@ import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.view.Window;
 import androidx.annotation.NonNull;
+import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat.Type;
 import androidx.core.widget.NestedScrollView;
@@ -41,9 +42,15 @@ public class SystemBarBehavior {
 
   private final Activity activity;
   private final Window window;
+  int containerPaddingLeft;
   int containerPaddingTop;
+  int containerPaddingRight;
   int containerPaddingBottom;
+  int scrollContentPaddingLeft;
+  int scrollContentPaddingRight;
   int scrollContentPaddingBottom;
+  int appBarPaddingLeft;
+  int appBarPaddingRight;
   private AppBarLayout appBarLayout;
   private ViewGroup container;
   private NestedScrollView scrollView;
@@ -69,17 +76,25 @@ public class SystemBarBehavior {
 
   public void setAppBar(AppBarLayout appBarLayout) {
     this.appBarLayout = appBarLayout;
+    if (appBarLayout != null) {
+      appBarPaddingLeft = appBarLayout.getPaddingLeft();
+      appBarPaddingRight = appBarLayout.getPaddingRight();
+    }
   }
 
   public void setContainer(ViewGroup container) {
     this.container = container;
+    containerPaddingLeft = container.getPaddingLeft();
     containerPaddingTop = container.getPaddingTop();
+    containerPaddingRight = container.getPaddingRight();
     containerPaddingBottom = container.getPaddingBottom();
   }
 
   public void setScroll(@NonNull NestedScrollView scrollView, @NonNull ViewGroup scrollContent) {
     this.scrollView = scrollView;
     this.scrollContent = scrollContent;
+    scrollContentPaddingLeft = scrollContent.getPaddingLeft();
+    scrollContentPaddingRight = scrollContent.getPaddingRight();
     scrollContentPaddingBottom = scrollContent.getPaddingBottom();
     hasScrollView = true;
 
@@ -93,13 +108,24 @@ public class SystemBarBehavior {
   }
 
   public void setUp() {
-    // TOP INSET
+    View root = window.getDecorView().findViewById(android.R.id.content);
+    if (root != null) {
+      // Clear any stale root padding from previous fragments/orientations
+      root.setPadding(0, 0, 0, 0);
+      ViewCompat.setOnApplyWindowInsetsListener(root, null);
+    }
+
     if (appBarLayout != null) {
       ViewCompat.setOnApplyWindowInsetsListener(appBarLayout, (v, insets) -> {
-        int statusBarInset = insets.getInsets(Type.systemBars()).top;
+        Insets barInsets = insets.getInsets(Type.systemBars() | Type.displayCutout());
 
-        // STATUS BAR INSET
-        appBarLayout.setPadding(0, statusBarInset, 0, appBarLayout.getPaddingBottom());
+        // STATUS BAR & HORIZONTAL CUTOUT/NAV INSET
+        appBarLayout.setPadding(
+            appBarPaddingLeft + barInsets.left,
+            barInsets.top,
+            appBarPaddingRight + barInsets.right,
+            appBarLayout.getPaddingBottom()
+        );
         appBarLayout.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
 
         // APP BAR INSET
@@ -109,93 +135,76 @@ public class SystemBarBehavior {
           params.topMargin = appBarLayout.getMeasuredHeight();
           container.setLayoutParams(params);
         } else if (container != null) {
-          //
           container.setPadding(
-              container.getPaddingLeft(),
-              containerPaddingTop + (applyStatusBarInsetOnContainer ? statusBarInset : 0),
-              container.getPaddingRight(),
+              containerPaddingLeft + barInsets.left,
+              containerPaddingTop + (applyStatusBarInsetOnContainer ? barInsets.top : 0),
+              containerPaddingRight + barInsets.right,
               container.getPaddingBottom()
           );
         }
         return insets;
       });
-    } else if (container != null) {
-      // if no app bar exists, status bar inset is applied to container
-      ViewCompat.setOnApplyWindowInsetsListener(container, (v, insets) -> {
-        int statusBarInset = applyStatusBarInsetOnContainer
-            ? insets.getInsets(Type.systemBars()).top
-            : 0;
-
-        // STATUS BAR INSET
-        container.setPadding(
-            container.getPaddingLeft(),
-            containerPaddingTop + statusBarInset,
-            container.getPaddingRight(),
-            container.getPaddingBottom()
-        );
-        return insets;
-      });
     }
 
-    // NAV BAR INSET
-    if (UiUtil.isOrientationPortrait(activity) && hasContainer()) {
-      View container = hasScrollView ? scrollContent : this.container;
-      ViewCompat.setOnApplyWindowInsetsListener(container, (v, insets) -> {
-        int paddingBottom = hasScrollView
-            ? scrollContentPaddingBottom
-            : containerPaddingBottom;
-        container.setPadding(
-            container.getPaddingLeft(),
-            container.getPaddingTop(),
-            container.getPaddingRight(),
-            paddingBottom + addBottomInset + insets.getInsets(Type.systemBars()).bottom
+    if (hasScrollView && scrollContent != null) {
+      // Apply bottom and horizontal system bar / cutout insets to scrollContent
+      ViewCompat.setOnApplyWindowInsetsListener(scrollContent, (v, insets) -> {
+        Insets barInsets = insets.getInsets(Type.systemBars() | Type.displayCutout());
+        scrollContent.setPadding(
+            scrollContentPaddingLeft + barInsets.left,
+            scrollContent.getPaddingTop(),
+            scrollContentPaddingRight + barInsets.right,
+            scrollContentPaddingBottom + addBottomInset + barInsets.bottom
         );
         return insets;
       });
-    } else {
-      if (UiUtil.isNavigationModeGesture(activity) && hasContainer()) {
-        View container = hasScrollView ? scrollContent : this.container;
+      // If there is no app bar, also apply top status bar inset to container
+      if (appBarLayout == null && container != null) {
         ViewCompat.setOnApplyWindowInsetsListener(container, (v, insets) -> {
-          int paddingBottom = hasScrollView
-              ? scrollContentPaddingBottom
-              : containerPaddingBottom;
+          Insets barInsets = insets.getInsets(Type.systemBars() | Type.displayCutout());
+          int statusBarInset = applyStatusBarInsetOnContainer ? barInsets.top : 0;
           container.setPadding(
-              container.getPaddingLeft(),
-              container.getPaddingTop(),
-              container.getPaddingRight(),
-              paddingBottom + addBottomInset + insets.getInsets(Type.systemBars()).bottom
+              containerPaddingLeft,
+              containerPaddingTop + statusBarInset,
+              containerPaddingRight,
+              containerPaddingBottom
           );
           return insets;
         });
-      } else {
-        View root = window.getDecorView().findViewById(android.R.id.content);
-        ViewCompat.setOnApplyWindowInsetsListener(root, (v, insets) -> {
-          root.setPadding(
-              root.getPaddingLeft(),
-              root.getPaddingTop(),
-              insets.getInsets(Type.systemBars()).right,
-              root.getPaddingBottom()
-          );
-          return insets;
-        });
-        View container = hasScrollView ? scrollContent : this.container;
-        if (container != null) {
-          container.setPadding(
-              container.getPaddingLeft(),
-              container.getPaddingTop(),
-              container.getPaddingRight(),
-              container.getPaddingBottom() + addBottomInset
-          );
-        }
       }
+    } else if (container != null) {
+      // Single combined listener on container so top, bottom, and horizontal insets never overwrite each other
+      ViewCompat.setOnApplyWindowInsetsListener(container, (v, insets) -> {
+        Insets barInsets = insets.getInsets(Type.systemBars() | Type.displayCutout());
+        int topInset = (appBarLayout == null && applyStatusBarInsetOnContainer)
+            ? barInsets.top
+            : 0;
+        container.setPadding(
+            containerPaddingLeft + barInsets.left,
+            containerPaddingTop + topInset,
+            containerPaddingRight + barInsets.right,
+            containerPaddingBottom + addBottomInset + barInsets.bottom
+        );
+        return insets;
+      });
     }
 
     if (hasScrollView) {
-      // call viewThreeObserver, this updates the system bar appearance
+      // call viewTreeObserver, this updates the system bar appearance
       measureScrollView();
     } else {
       // call directly because there won't be any changes caused by scroll content
       updateSystemBars();
+    }
+
+    if (appBarLayout != null) {
+      ViewCompat.requestApplyInsets(appBarLayout);
+    }
+    if (scrollContent != null) {
+      ViewCompat.requestApplyInsets(scrollContent);
+    }
+    if (container != null) {
+      ViewCompat.requestApplyInsets(container);
     }
   }
 
@@ -229,31 +238,41 @@ public class SystemBarBehavior {
   public static void applyBottomInset(@NonNull View view) {
     ViewGroup.MarginLayoutParams params = (ViewGroup.MarginLayoutParams) view.getLayoutParams();
     int marginBottom = params.bottomMargin;
+    int marginRight = params.rightMargin;
+    int marginLeft = params.leftMargin;
     ViewCompat.setOnApplyWindowInsetsListener(view, (v, insets) -> {
-      params.bottomMargin = marginBottom + insets.getInsets(Type.systemBars()).bottom;
+      Insets barInsets = insets.getInsets(Type.systemBars() | Type.displayCutout());
+      params.bottomMargin = marginBottom + barInsets.bottom;
+      params.rightMargin = marginRight + barInsets.right;
+      params.leftMargin = marginLeft + barInsets.left;
       view.setLayoutParams(params);
       return insets;
     });
+    ViewCompat.requestApplyInsets(view);
   }
 
   private void updateSystemBars() {
     boolean isOrientationPortrait = UiUtil.isOrientationPortrait(activity);
     boolean isDarkModeActive = UiUtil.isDarkModeActive(activity);
 
+    // Always set light/dark system bar icon contrast explicitly for both light and dark mode
+    UiUtil.setLightStatusBar(window, !isDarkModeActive);
+    UiUtil.setLightNavigationBar(window, !isDarkModeActive);
+
+    // On Android 15+ (API 35+), edge-to-edge is system-enforced and bar color setters are no-ops
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+      window.setNavigationBarContrastEnforced(false);
+      return;
+    }
+
     int colorScrim = ResUtil.getColor(activity, R.attr.colorSurface, 0.7f);
 
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) { // 29
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) { // 29-34
       window.setStatusBarColor(Color.TRANSPARENT);
-      if (!isDarkModeActive) {
-        UiUtil.setLightStatusBar(window.getDecorView(), true);
-      }
       if (UiUtil.isNavigationModeGesture(activity)) {
         window.setNavigationBarColor(Color.TRANSPARENT);
         window.setNavigationBarContrastEnforced(true);
       } else {
-        if (!isDarkModeActive) {
-          UiUtil.setLightNavigationBar(window.getDecorView(), true);
-        }
         if (isOrientationPortrait) {
           window.setNavigationBarColor(
               isScrollable ? colorScrim : Color.parseColor("#01000000")
@@ -267,10 +286,6 @@ public class SystemBarBehavior {
       }
     } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) { // 28
       window.setStatusBarColor(Color.TRANSPARENT);
-      if (!isDarkModeActive) {
-        UiUtil.setLightStatusBar(window.getDecorView(), true);
-        UiUtil.setLightNavigationBar(window.getDecorView(), true);
-      }
       if (isOrientationPortrait) {
         window.setNavigationBarColor(isScrollable ? colorScrim : Color.TRANSPARENT);
       } else {
@@ -279,24 +294,15 @@ public class SystemBarBehavior {
         );
         window.setNavigationBarColor(ResUtil.getColor(activity, R.attr.colorSurface));
       }
-    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) { // 26
+    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) { // 26-27
       window.setStatusBarColor(Color.TRANSPARENT);
-      if (!isDarkModeActive) {
-        UiUtil.setLightStatusBar(window.getDecorView(), true);
-      }
       if (isOrientationPortrait) {
         window.setNavigationBarColor(isScrollable ? colorScrim : Color.TRANSPARENT);
-        if (!isDarkModeActive) {
-          UiUtil.setLightNavigationBar(window.getDecorView(), true);
-        }
       } else {
         window.setNavigationBarColor(isDarkModeActive ? Color.BLACK : UiUtil.SCRIM);
       }
-    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) { // 23
+    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) { // 23-25
       window.setStatusBarColor(Color.TRANSPARENT);
-      if (!isDarkModeActive) {
-        UiUtil.setLightStatusBar(window.getDecorView(), true);
-      }
       if (isOrientationPortrait) {
         window.setNavigationBarColor(
             isDarkModeActive ? (isScrollable ? colorScrim : Color.TRANSPARENT) : UiUtil.SCRIM
@@ -304,7 +310,7 @@ public class SystemBarBehavior {
       } else {
         window.setNavigationBarColor(isDarkModeActive ? colorScrim : UiUtil.SCRIM);
       }
-    } else { // 21
+    } else { // 21-22
       window.setStatusBarColor(isDarkModeActive ? Color.TRANSPARENT : UiUtil.SCRIM);
       if (isOrientationPortrait) {
         window.setNavigationBarColor(
@@ -314,9 +320,5 @@ public class SystemBarBehavior {
         window.setNavigationBarColor(Color.BLACK);
       }
     }
-  }
-
-  private boolean hasContainer() {
-    return container != null;
   }
 }

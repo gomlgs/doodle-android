@@ -332,7 +332,7 @@
 
         </LinearLayout>
 
-        <com.google.android.material.slider.CustomSlider
+        <com.google.android.material.slider.Slider
           android:id="@+id/slider_screen_off_delay"
           style="@style/Widget.Doodle.Slider"
           android:layout_marginStart="43dp"

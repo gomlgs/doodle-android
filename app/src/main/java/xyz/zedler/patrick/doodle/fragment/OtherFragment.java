@@ -136,9 +136,7 @@ public class OtherFragment extends BaseFragment
       }
       getSharedPrefs().edit().putInt(PREF.UI_MODE, pref).apply();
       performHapticClick();
-      activity.restartToApply(
-          0, getInstanceState(), false, true
-      );
+      AppCompatDelegate.setDefaultNightMode(pref);
     });
 
     int idContrast;
@@ -194,12 +192,16 @@ public class OtherFragment extends BaseFragment
     );
     binding.switchOtherGpu.jumpDrawablesToCurrentState();
 
-    binding.switchOtherLauncher.setChecked(
-        activity.getPackageManager().getComponentEnabledSetting(
-            new ComponentName(activity, LauncherActivity.class)
-        ) == PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-    );
-    binding.switchOtherLauncher.jumpDrawablesToCurrentState();
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      binding.linearOtherLauncher.setVisibility(View.GONE);
+    } else {
+      binding.switchOtherLauncher.setChecked(
+          activity.getPackageManager().getComponentEnabledSetting(
+              new ComponentName(activity, LauncherActivity.class)
+          ) == PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+      );
+      binding.switchOtherLauncher.jumpDrawablesToCurrentState();
+    }
 
     binding.sliderScreenOffDelay.setValue(
         getSharedPrefs().getInt(PREF.SCREEN_OFF_DELAY, 0)
@@ -245,6 +247,14 @@ public class OtherFragment extends BaseFragment
         binding.switchOtherGpu,
         binding.switchOtherLauncher
     );
+    if (savedInstanceState != null && savedInstanceState.containsKey(EXTRA.SCROLL_POSITION)) {
+      int scrollX = savedInstanceState.getInt(EXTRA.SCROLL_POSITION, 0);
+      binding.scrollOtherTheme.post(() -> {
+        if (binding != null) {
+          binding.scrollOtherTheme.scrollTo(scrollX, 0);
+        }
+      });
+    }
   }
 
   @Override
@@ -252,6 +262,9 @@ public class OtherFragment extends BaseFragment
     super.onSaveInstanceState(outState);
     if (dialogUtilReset != null) {
       dialogUtilReset.saveState(outState);
+    }
+    if (binding != null) {
+      outState.putInt(EXTRA.SCROLL_POSITION, binding.scrollOtherTheme.getScrollX());
     }
   }
 
@@ -428,12 +441,17 @@ public class OtherFragment extends BaseFragment
       }
     }
 
-    Bundle bundleInstanceState = activity.getIntent().getBundleExtra(EXTRA.INSTANCE_STATE);
+    Bundle bundleInstanceState = activity.getIntent() != null
+        ? activity.getIntent().getBundleExtra(EXTRA.INSTANCE_STATE)
+        : null;
     if (bundleInstanceState != null) {
-      binding.scrollOtherTheme.scrollTo(
-          bundleInstanceState.getInt(EXTRA.SCROLL_POSITION, 0),
-          0
-      );
+      int scrollX = bundleInstanceState.getInt(EXTRA.SCROLL_POSITION, 0);
+      activity.getIntent().removeExtra(EXTRA.INSTANCE_STATE);
+      binding.scrollOtherTheme.post(() -> {
+        if (binding != null) {
+          binding.scrollOtherTheme.scrollTo(scrollX, 0);
+        }
+      });
     }
   }
 
@@ -455,7 +473,7 @@ public class OtherFragment extends BaseFragment
   private Bundle getInstanceState() {
     Bundle bundle = new Bundle();
     if (binding != null) {
-      bundle.putInt(EXTRA.SCROLL_POSITION + 1, binding.scrollOtherTheme.getScrollX());
+      bundle.putInt(EXTRA.SCROLL_POSITION, binding.scrollOtherTheme.getScrollX());
     }
     return bundle;
   }

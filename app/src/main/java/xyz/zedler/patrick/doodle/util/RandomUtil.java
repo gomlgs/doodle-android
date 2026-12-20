@@ -20,133 +20,165 @@
 package xyz.zedler.patrick.doodle.util;
 
 import android.app.AlarmManager;
-import android.content.BroadcastReceiver;
 import android.content.Context;
-import android.content.Intent;
-import android.os.SystemClock;
+import android.content.SharedPreferences;
+import android.os.Build;
+import android.os.UserManager;
+import android.util.Log;
 import androidx.annotation.NonNull;
+import androidx.work.ExistingPeriodicWorkPolicy;
+import androidx.work.PeriodicWorkRequest;
+import androidx.work.WorkManager;
 import java.util.Calendar;
-import java.util.Timer;
-import java.util.TimerTask;
+import java.util.concurrent.TimeUnit;
 import xyz.zedler.patrick.doodle.Constants.DEF;
+import xyz.zedler.patrick.doodle.Constants.PREF;
+import xyz.zedler.patrick.doodle.service.RandomWallpaperWorker;
 
 public class RandomUtil {
 
   private static final String TAG = RandomUtil.class.getSimpleName();
+  private static final String WORK_NAME = "doodle_random_wallpaper_refresh";
 
-  private static final int REQUEST = 1;
-
+  private final Context context;
+  private final SharedPreferences sharedPrefs;
+  private final Action action;
   private long period;
   private long lastChange;
-  private final Action action;
-  private Timer timer;
-  //private final AlarmManager alarmManager;
-  //private final PendingIntent pendingIntent;
 
   public interface Action {
 
     void execute(boolean force);
   }
 
-  public RandomUtil(@NonNull Action action) {
+  public RandomUtil(
+      @NonNull Context context,
+      @NonNull SharedPreferences sharedPrefs,
+      @NonNull Action action
+  ) {
+    this.context = context.getApplicationContext();
+    this.sharedPrefs = sharedPrefs;
     this.action = action;
-
-//    alarmManager = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
-//    pendingIntent = PendingIntent.getBroadcast(
-//        context,
-//        REQUEST,
-//        new Intent(context, RandomReceiver.class),
-//        VERSION.SDK_INT >= VERSION_CODES.M
-//            ? PendingIntent.FLAG_IMMUTABLE
-//            : PendingIntent.FLAG_UPDATE_CURRENT
-//    );
+    this.lastChange = sharedPrefs.getLong(PREF.RANDOM_LAST_CHANGE, System.currentTimeMillis());
   }
 
   public void scheduleDaily(String time) {
-    if (time == null) {
+    if (time == null || !time.contains(":")) {
       time = DEF.DAILY_TIME;
     }
 
     Calendar calendar = Calendar.getInstance();
-    calendar.setTimeInMillis(System.currentTimeMillis());
+    long now = System.currentTimeMillis();
+    calendar.setTimeInMillis(now);
 
-    String[] parts = time.split(":");
-    calendar.set(Calendar.HOUR_OF_DAY, Integer.parseInt(parts[0]));
-    calendar.set(Calendar.MINUTE, Integer.parseInt(parts[1]));
+    try {
+      String[] parts = time.split(":");
+      calendar.set(Calendar.HOUR_OF_DAY, Integer.parseInt(parts[0]));
+      calendar.set(Calendar.MINUTE, Integer.parseInt(parts[1]));
+    } catch (NumberFormatException | IndexOutOfBoundsException e) {
+      Log.w(TAG, "scheduleDaily: invalid time format " + time, e);
+      calendar.set(Calendar.HOUR_OF_DAY, 3);
+      calendar.set(Calendar.MINUTE, 0);
+    }
     calendar.set(Calendar.SECOND, 0);
     calendar.set(Calendar.MILLISECOND, 0);
 
-    if (calendar.getTimeInMillis() <= System.currentTimeMillis()) {
+    if (calendar.getTimeInMillis() <= now) {
       calendar.add(Calendar.DATE, 1);
     }
 
-    if (timer != null) {
-      timer.cancel();
-      timer = null;
-    }
-    timer = new Timer();
-    timer.scheduleAtFixedRate(
-        new TimerTask() {
-          @Override
-          public void run() {
-            changeIfRequired(false);
-          }
-        },
-        calendar.getTime(),
-        AlarmManager.INTERVAL_DAY
-    );
-
+    long initialDelay = Math.max(0L, calendar.getTimeInMillis() - now);
     this.period = AlarmManager.INTERVAL_DAY;
+
     calendar.add(Calendar.DAY_OF_YEAR, -1);
-    long difference = System.currentTimeMillis() - calendar.getTimeInMillis();
-    lastChange = SystemClock.elapsedRealtime() - difference;
+    long scheduledPrev = calendar.getTimeInMillis();
+    long savedLast = sharedPrefs.getLong(PREF.RANDOM_LAST_CHANGE, -1L);
+    if (savedLast <= 0L || savedLast > now) {
+      lastChange = scheduledPrev;
+      sharedPrefs.edit().putLong(PREF.RANDOM_LAST_CHANGE, lastChange).apply();
+    } else {
+      lastChange = savedLast;
+    }
+
+    enqueuePeriodicWork(initialDelay, AlarmManager.INTERVAL_DAY);
   }
 
   public void scheduleInterval(long period) {
-    this.period = period;
-    lastChange = SystemClock.elapsedRealtime();
-
-    if (timer != null) {
-      timer.cancel();
-      timer = null;
+    long safePeriod = Math.max(PeriodicWorkRequest.MIN_PERIODIC_INTERVAL_MILLIS, period);
+    this.period = safePeriod;
+    long now = System.currentTimeMillis();
+    long savedLast = sharedPrefs.getLong(PREF.RANDOM_LAST_CHANGE, -1L);
+    if (savedLast <= 0L || savedLast > now) {
+      lastChange = now;
+      sharedPrefs.edit().putLong(PREF.RANDOM_LAST_CHANGE, lastChange).apply();
+    } else {
+      lastChange = savedLast;
     }
-    timer = new Timer();
-    timer.scheduleAtFixedRate(
-        new TimerTask() {
-          @Override
-          public void run() {
-            changeIfRequired(false);
-          }
-        },
-        period,
-        period
-    );
+
+    long elapsed = now - lastChange;
+    long initialDelay = elapsed >= safePeriod ? 0L : (safePeriod - elapsed);
+    enqueuePeriodicWork(initialDelay, safePeriod);
   }
 
   public void changeIfRequired(boolean force) {
-    long currentTime = SystemClock.elapsedRealtime(); // 1h      | 1h25m |
-    long nextChange = lastChange + period;            // 0 + 15m | 1h15m | 1h30m
-
+    if (period <= 0) {
+      return;
+    }
+    long currentTime = System.currentTimeMillis();
+    if (lastChange > currentTime) {
+      // Clock moved backwards; reset baseline safely
+      lastChange = currentTime;
+      sharedPrefs.edit().putLong(PREF.RANDOM_LAST_CHANGE, lastChange).apply();
+      return;
+    }
+    long nextChange = lastChange + period;
     if (currentTime >= nextChange) {
       action.execute(force);
-      // next change
-      long difference = currentTime - nextChange;     // 45m     | 10m
-      int multiple = (int) (difference / period);     // 3       | 0
-      lastChange += period + multiple * period;       // 1h      | 1h15m
+      long difference = currentTime - nextChange;
+      long multiple = difference / period;
+      lastChange += period + multiple * period;
+      sharedPrefs.edit().putLong(PREF.RANDOM_LAST_CHANGE, lastChange).apply();
     }
   }
 
   public void cancel() {
-    if (timer != null) {
-      timer.cancel();
-      timer = null;
+    if (!isUserUnlocked()) {
+      return;
+    }
+    try {
+      WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME);
+    } catch (IllegalStateException e) {
+      Log.w(TAG, "cancel: WorkManager unavailable", e);
     }
   }
 
-  public class RandomReceiver extends BroadcastReceiver {
-
-    public void onReceive(Context context, Intent intent) {
-      RandomUtil.this.changeIfRequired(false);
+  private void enqueuePeriodicWork(long initialDelayMillis, long repeatIntervalMillis) {
+    if (!isUserUnlocked()) {
+      return;
     }
+    try {
+      PeriodicWorkRequest request = new PeriodicWorkRequest.Builder(
+          RandomWallpaperWorker.class,
+          repeatIntervalMillis,
+          TimeUnit.MILLISECONDS
+      )
+          .setInitialDelay(initialDelayMillis, TimeUnit.MILLISECONDS)
+          .build();
+      WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+          WORK_NAME,
+          ExistingPeriodicWorkPolicy.UPDATE,
+          request
+      );
+    } catch (IllegalStateException e) {
+      Log.w(TAG, "enqueuePeriodicWork: WorkManager unavailable", e);
+    }
+  }
+
+  private boolean isUserUnlocked() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+      UserManager userManager = (UserManager) context.getSystemService(Context.USER_SERVICE);
+      return userManager == null || userManager.isUserUnlocked();
+    }
+    return true;
   }
 }

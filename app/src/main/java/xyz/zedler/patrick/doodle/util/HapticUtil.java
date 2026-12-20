@@ -25,6 +25,7 @@ import android.os.Build.VERSION;
 import android.os.Build.VERSION_CODES;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.VibrationAttributes;
 import android.os.VibrationEffect;
 import android.os.VibrationEffect.Composition;
 import android.os.Vibrator;
@@ -34,6 +35,7 @@ import android.provider.Settings;
 public class HapticUtil {
 
   private final Vibrator vibrator;
+  private final VibrationAttributes touchAttributes;
   private boolean enabled;
 
   public static final long TICK = 13;
@@ -41,35 +43,51 @@ public class HapticUtil {
   public static final long HEAVY = 50;
 
   public HapticUtil(Context context) {
-    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+    if (Build.VERSION.SDK_INT >= VERSION_CODES.S) {
       VibratorManager manager =
           (VibratorManager) context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
-      vibrator = manager.getDefaultVibrator();
+      vibrator = manager != null ? manager.getDefaultVibrator() : null;
     } else {
       vibrator = (Vibrator) context.getSystemService(Context.VIBRATOR_SERVICE);
+    }
+    if (Build.VERSION.SDK_INT >= VERSION_CODES.TIRAMISU) {
+      touchAttributes = VibrationAttributes.createForUsage(VibrationAttributes.USAGE_TOUCH);
+    } else {
+      touchAttributes = null;
     }
     enabled = hasVibrator();
   }
 
-  public void vibrate(long duration) {
-    if (!enabled) {
+  private void vibrateEffect(VibrationEffect effect) {
+    if (!enabled || vibrator == null || Build.VERSION.SDK_INT < VERSION_CODES.O) {
       return;
     }
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-      vibrator.vibrate(VibrationEffect.createOneShot(duration, VibrationEffect.DEFAULT_AMPLITUDE));
+    if (Build.VERSION.SDK_INT >= VERSION_CODES.TIRAMISU && touchAttributes != null) {
+      vibrator.vibrate(effect, touchAttributes);
+    } else {
+      vibrator.vibrate(effect);
+    }
+  }
+
+  public void vibrate(long duration) {
+    if (!enabled || vibrator == null) {
+      return;
+    }
+    if (Build.VERSION.SDK_INT >= VERSION_CODES.O) {
+      vibrateEffect(VibrationEffect.createOneShot(duration, VibrationEffect.DEFAULT_AMPLITUDE));
     } else {
       vibrator.vibrate(duration);
     }
   }
 
   private void vibrate(int effectId) {
-    if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-      vibrator.vibrate(VibrationEffect.createPredefined(effectId));
+    if (enabled && Build.VERSION.SDK_INT >= VERSION_CODES.Q) {
+      vibrateEffect(VibrationEffect.createPredefined(effectId));
     }
   }
 
   public void tick() {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+    if (Build.VERSION.SDK_INT >= VERSION_CODES.Q) {
       vibrate(VibrationEffect.EFFECT_TICK);
     } else {
       vibrate(TICK);
@@ -77,7 +95,7 @@ public class HapticUtil {
   }
 
   public void click() {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+    if (Build.VERSION.SDK_INT >= VERSION_CODES.Q) {
       vibrate(VibrationEffect.EFFECT_CLICK);
     } else {
       vibrate(CLICK);
@@ -85,7 +103,7 @@ public class HapticUtil {
   }
 
   public void doubleClick() {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+    if (Build.VERSION.SDK_INT >= VERSION_CODES.Q) {
       vibrate(VibrationEffect.EFFECT_DOUBLE_CLICK);
     } else {
       vibrate(CLICK);
@@ -94,7 +112,7 @@ public class HapticUtil {
   }
 
   public void heavyClick() {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+    if (Build.VERSION.SDK_INT >= VERSION_CODES.Q) {
       vibrate(VibrationEffect.EFFECT_HEAVY_CLICK);
     } else {
       vibrate(HEAVY);
@@ -103,7 +121,7 @@ public class HapticUtil {
 
   public void explode() {
     if (enabled && VERSION.SDK_INT >= VERSION_CODES.R) {
-      vibrator.vibrate(
+      vibrateEffect(
           VibrationEffect.startComposition().addPrimitive(Composition.PRIMITIVE_SLOW_RISE).compose()
       );
     } else {
@@ -116,12 +134,17 @@ public class HapticUtil {
   }
 
   public boolean hasVibrator() {
-    return vibrator.hasVibrator();
+    return vibrator != null && vibrator.hasVibrator();
   }
 
   public static boolean areSystemHapticsTurnedOn(Context context) {
+    if (Build.VERSION.SDK_INT >= VERSION_CODES.TIRAMISU) {
+      // On Android 13+, Settings.System.HAPTIC_FEEDBACK_ENABLED is deprecated and unreliable;
+      // the system automatically enforces touch haptic settings via VibrationAttributes.USAGE_TOUCH.
+      return true;
+    }
     int hapticFeedbackEnabled = Settings.System.getInt(
-        context.getContentResolver(), Settings.System.HAPTIC_FEEDBACK_ENABLED, 0
+        context.getContentResolver(), Settings.System.HAPTIC_FEEDBACK_ENABLED, 1
     );
     return hapticFeedbackEnabled != 0;
   }

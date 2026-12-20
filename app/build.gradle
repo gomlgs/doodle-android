@@ -24,14 +24,14 @@ plugins {
 
 android {
     namespace 'xyz.zedler.patrick.doodle'
-    compileSdk 35
+    compileSdk 36
 
     defaultConfig {
-        applicationId 'xyz.zedler.patrick.doodle'
-        minSdk 21
-        targetSdk 35
-        versionCode 42
-        versionName '6.0.0'
+        applicationId 'org.aparajit.doodle'
+        minSdk 24
+        targetSdk 36
+        versionCode 44
+        versionName '44.0'
         resourceConfigurations += ['ar', 'bqi', 'cs', 'da', 'de', 'en', 'es', 'fi', 'fil', 'fr',
                                    'hu', 'in', 'it', 'iw', 'ja', 'ko', 'lt', 'nl', 'pl', 'pt-rBR',
                                    'ro', 'ru', 'tr', 'ug', 'uk', 'vi', 'zh-rCN']
@@ -41,8 +41,301 @@ android {
         variant.resValue "string", "versionName", variant.versionName
     }
 
-    buildTypes {
+    signingConfigs {
+        debugConfig {
+            def debugKs = rootProject.file('debug.keystore')
+            if (debugKs.exists()) {
+                storeFile debugKs
+                storePassword 'android'
+                keyAlias 'androiddebugkey'
+                keyPassword 'android'
+            }
+        }
         release {
+            def tryUnlockKeystore = { File ksFile, List<String> candidatePasswords, List<String> candidateAliases ->
+                if (ksFile == null || !ksFile.exists() || !ksFile.isFile()) return null
+                def passwords = new LinkedHashSet<String>()
+                candidatePasswords.each { String p ->
+                    if (p != null && !p.isEmpty() && p.length() <= 256) {
+                        passwords.add(p)
+                    }
+                }
+                def aliases = new LinkedHashSet<String>()
+                candidateAliases.each { String a ->
+                    if (a != null && !a.isEmpty() && a.length() <= 256) {
+                        aliases.add(a)
+                    }
+                }
+                for (String sp : passwords) {
+                    java.security.KeyStore ks
+                    try {
+                        ks = java.security.KeyStore.getInstance(ksFile, sp.toCharArray())
+                    } catch (Exception ignored) {
+                        continue
+                    }
+                    String selectedAlias = null
+                    for (String a : aliases) {
+                        try {
+                            if (ks.containsAlias(a) && ks.isKeyEntry(a)) {
+                                selectedAlias = a
+                                break
+                            }
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    if (selectedAlias == null) {
+                        try {
+                            for (String a : Collections.list(ks.aliases())) {
+                                if (ks.isKeyEntry(a)) {
+                                    selectedAlias = a
+                                    break
+                                }
+                            }
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    if (selectedAlias == null) continue
+
+                    def keyPasswords = new LinkedHashSet<String>()
+                    keyPasswords.add(sp)
+                    keyPasswords.addAll(passwords)
+                    for (String kp : keyPasswords) {
+                        try {
+                            if (ks.getKey(selectedAlias, kp.toCharArray()) != null) {
+                                return [
+                                    storeFile: ksFile,
+                                    storePassword: sp,
+                                    keyAlias: selectedAlias,
+                                    keyPassword: kp
+                                ]
+                            }
+                        } catch (Exception ignored) {
+                        }
+                    }
+                }
+                return null
+            }
+
+            def isNonDebugKeystoreFile = { File f ->
+                if (f == null || !f.exists() || !f.isFile()) return false
+                def n = f.name.toLowerCase(Locale.ROOT)
+                return !n.startsWith('debug.') && n != 'cacerts' && n != 'jssecacerts'
+            }
+
+            def isKeystoreExtension = { String path ->
+                if (path == null) return false
+                def lp = path.toLowerCase(Locale.ROOT)
+                return lp.endsWith('.jks') || lp.endsWith('.keystore')
+                        || lp.endsWith('.p12') || lp.endsWith('.pfx') || lp.endsWith('.bks')
+            }
+
+            def resolveFile = { String path ->
+                if (path == null || path.isEmpty()) return null
+                def direct = new File(path)
+                if (direct.isAbsolute() && isNonDebugKeystoreFile(direct)) return direct
+                def fromRoot = rootProject.file(path)
+                if (isNonDebugKeystoreFile(fromRoot)) return fromRoot
+                def fromApp = file(path)
+                if (isNonDebugKeystoreFile(fromApp)) return fromApp
+                return null
+            }
+
+            // Collect runtime properties (Gradle project.properties, env vars, JVM system properties)
+            def runtimeProps = new LinkedHashMap<String, String>()
+            project.properties.each { k, v ->
+                if (k != null && (v instanceof CharSequence || v instanceof File)) {
+                    def s = v.toString().trim()
+                    if (!s.isEmpty()) runtimeProps.putIfAbsent(k.toString(), s)
+                }
+            }
+            System.getenv().each { k, v ->
+                if (k != null && v != null && !v.trim().isEmpty()) {
+                    runtimeProps.putIfAbsent(k, v.trim())
+                }
+            }
+            System.getProperties().stringPropertyNames().each { String k ->
+                def v = System.getProperty(k)
+                if (v != null && !v.trim().isEmpty()) {
+                    runtimeProps.putIfAbsent(k, v.trim())
+                }
+            }
+
+            // Step 2: Try injected non-debug .jks/.keystore/.p12 files from runtime properties/env
+            def injectedFiles = new LinkedHashSet<File>()
+            [
+                'android.injected.signing.store.file',
+                'RELEASE_STORE_FILE', 'RELEASE_KEYSTORE_PATH', 'RELEASE_KEYSTORE_FILE',
+                'KEYSTORE_FILE', 'KEYSTORE_PATH', 'SIGNING_KEYSTORE_PATH', 'UPLOAD_KEYSTORE_PATH',
+                'STORE_FILE', 'storeFile'
+            ].each { String k ->
+                def v = runtimeProps.get(k)
+                if (v != null && isKeystoreExtension(v)) {
+                    def f = resolveFile(v)
+                    if (f != null) injectedFiles.add(f)
+                }
+            }
+            runtimeProps.each { String k, String v ->
+                def uk = k.toUpperCase(Locale.ROOT)
+                if (!uk.contains('DEBUG') && !uk.contains('TRUST') && !uk.contains('SSL')
+                        && isKeystoreExtension(v)) {
+                    def f = resolveFile(v)
+                    if (f != null) injectedFiles.add(f)
+                }
+            }
+
+            def verified = null
+            if (!injectedFiles.isEmpty()) {
+                def highPriorityPwds = []
+                def medPriorityPwds = []
+                def fallbackPwds = []
+                def injectedAliases = []
+
+                [
+                    'android.injected.signing.store.password',
+                    'android.injected.signing.key.password',
+                    'RELEASE_STORE_PASSWORD', 'RELEASE_KEY_PASSWORD',
+                    'KEYSTORE_PASSWORD', 'STORE_PASSWORD', 'KEY_PASSWORD'
+                ].each { String k ->
+                    def v = runtimeProps.get(k)
+                    if (v != null) highPriorityPwds.add(v)
+                }
+                [
+                    'android.injected.signing.key.alias',
+                    'RELEASE_KEY_ALIAS', 'KEY_ALIAS', 'SIGNING_KEY_ALIAS', 'keyAlias'
+                ].each { String k ->
+                    def v = runtimeProps.get(k)
+                    if (v != null) injectedAliases.add(v)
+                }
+
+                runtimeProps.each { String k, String v ->
+                    def uk = k.toUpperCase(Locale.ROOT)
+                    if (uk.contains('DEBUG') || uk.contains('TRUST') || uk.contains('SSL')) return
+                    if (v.length() > 256) return
+                    if (uk.contains('PASS') || uk.contains('PWD') || uk.contains('SECRET')) {
+                        highPriorityPwds.add(v)
+                    } else if (uk.contains('SIGN') || uk.contains('STORE') || uk.contains('KEY')) {
+                        medPriorityPwds.add(v)
+                        if (uk.contains('ALIAS')) {
+                            injectedAliases.add(v)
+                        }
+                    } else {
+                        fallbackPwds.add(v)
+                        if (uk.contains('ALIAS')) {
+                            injectedAliases.add(v)
+                        }
+                    }
+                }
+                def injectedPasswords = highPriorityPwds + medPriorityPwds + fallbackPwds
+                for (File ksFile : injectedFiles) {
+                    verified = tryUnlockKeystore(ksFile, injectedPasswords, injectedAliases)
+                    if (verified != null) break
+                }
+            }
+
+            // Step 3: Fallback to local keystore.properties / .env / .env.local / env RELEASE_KEYSTORE_BASE64
+            if (verified == null) {
+                def localProps = new LinkedHashMap<String, String>()
+                [
+                    rootProject.file('keystore.properties'),
+                    rootProject.file('key.properties'),
+                    rootProject.file('signing.properties'),
+                    rootProject.file('release.properties'),
+                    file('keystore.properties')
+                ].each { File f ->
+                    if (f.exists() && f.isFile()) {
+                        def p = new Properties()
+                        f.withInputStream { p.load(it) }
+                        p.stringPropertyNames().each { String k ->
+                            def val = p.getProperty(k)
+                            if (val != null && !val.trim().isEmpty()) {
+                                localProps.putIfAbsent(k, val.trim())
+                            }
+                        }
+                    }
+                }
+                [rootProject.file('.env'), rootProject.file('.env.local')].each { File envFile ->
+                    if (envFile.exists() && envFile.isFile()) {
+                        envFile.eachLine('UTF-8') { String rawLine ->
+                            def line = rawLine.trim()
+                            if (!line.isEmpty() && !line.startsWith('#') && line.contains('=')) {
+                                int eq = line.indexOf('=')
+                                def k = line.substring(0, eq).trim()
+                                def v = line.substring(eq + 1).trim()
+                                if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) {
+                                    v = v.substring(1, v.length() - 1)
+                                }
+                                if (!k.isEmpty() && !v.isEmpty()) {
+                                    localProps.putIfAbsent(k, v)
+                                }
+                            }
+                        }
+                    }
+                }
+                // Also allow env/Gradle RELEASE_* fallback if not in local files
+                def resolveLocal = { List<String> keys ->
+                    for (String k : keys) {
+                        def v = localProps.get(k) ?: runtimeProps.get(k)
+                        if (v != null && !v.isEmpty()) return v
+                    }
+                    return null
+                }
+
+                def localPasswords = [
+                    resolveLocal(['RELEASE_STORE_PASSWORD', 'storePassword', 'KEYSTORE_PASSWORD', 'STORE_PASSWORD']),
+                    resolveLocal(['RELEASE_KEY_PASSWORD', 'keyPassword', 'KEY_PASSWORD'])
+                ].findAll { it != null }
+                def localAliases = [
+                    resolveLocal(['RELEASE_KEY_ALIAS', 'keyAlias', 'KEY_ALIAS'])
+                ].findAll { it != null }
+
+                def ksBase64 = resolveLocal([
+                    'RELEASE_KEYSTORE_BASE64', 'KEYSTORE_BASE64', 'SIGNING_KEYSTORE_BASE64',
+                    'UPLOAD_KEYSTORE_BASE64', 'RELEASE_KEYSTORE_B64', 'KEYSTORE_B64'
+                ])
+                if (ksBase64 != null && !ksBase64.isEmpty()) {
+                    try {
+                        def decodedFile = new File(System.getProperty('java.io.tmpdir'), 'doodle-local-release.keystore')
+                        decodedFile.parentFile?.mkdirs()
+                        decodedFile.bytes = Base64.mimeDecoder.decode(ksBase64)
+                        verified = tryUnlockKeystore(decodedFile, localPasswords, localAliases)
+                    } catch (Exception e) {
+                        logger.error("Failed to decode base64 release keystore (${e.class.simpleName}): ${e.message}")
+                    }
+                }
+
+                if (verified == null) {
+                    def localStorePath = localProps.get('RELEASE_STORE_FILE')
+                            ?: localProps.get('storeFile')
+                            ?: localProps.get('KEYSTORE_FILE')
+                    def localStoreFile = resolveFile(localStorePath)
+                    if (localStoreFile != null) {
+                        verified = tryUnlockKeystore(localStoreFile, localPasswords, localAliases)
+                    }
+                }
+            }
+
+            // Step 4: Assign verified signing tuple
+            if (verified != null) {
+                storeFile verified.storeFile
+                storePassword verified.storePassword
+                keyAlias verified.keyAlias
+                keyPassword verified.keyPassword
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            if (signingConfigs.debugConfig.storeFile != null) {
+                signingConfig signingConfigs.debugConfig
+            }
+        }
+        release {
+            if (signingConfigs.release.storeFile != null) {
+                signingConfig signingConfigs.release
+            } else if (gradle.startParameter.taskNames.any { it.toLowerCase(Locale.ROOT).contains('release') }) {
+                throw new GradleException('Release signing keystore not found')
+            }
             postprocessing {
                 removeUnusedCode true
                 removeUnusedResources true
@@ -85,9 +378,11 @@ android {
 
 dependencies {
     implementation libs.appcompat
+    implementation libs.activity
     implementation libs.fragment
     implementation libs.navigation.fragment
     implementation libs.navigation.ui
     implementation libs.preference
     implementation libs.material
+    implementation libs.work.runtime
 }

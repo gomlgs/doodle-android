@@ -48,12 +48,22 @@ public class ColorLuminanceView extends View {
   }
 
   @Override
+  protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+    super.onSizeChanged(w, h, oldw, oldh);
+    luar = null;
+    hasChanged = true;
+  }
+
+  @Override
   protected void onDraw(@NonNull Canvas canvas) {
     if (paint == null) {
       paint = new Paint();
+    }
+    if (luar == null) {
       luar = new LinearGradient(
           0, 0, 0, getHeight(), 0xffffffff, 0xff000000, TileMode.CLAMP
       );
+      hasChanged = true;
     }
     if (hasChanged) {
       int rgb = Color.HSVToColor(color);

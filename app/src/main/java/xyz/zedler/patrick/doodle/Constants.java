@@ -75,6 +75,7 @@ public final class Constants {
     public static final String RANDOM_CURRENT = "random_current_wallpaper";
     public static final String DAILY_TIME = "daily_time";
     public static final String RANDOM_INTERVAL = "random_interval";
+    public static final String RANDOM_LAST_CHANGE = "random_last_change";
 
     // Parallax
 
@@ -296,6 +297,7 @@ public final class Constants {
     public static final String THEME_AND_DESIGN_CHANGED = "action_theme_and_design_changed";
     public static final String THEME_CHANGED = "action_theme_changed";
     public static final String SETTINGS_CHANGED = "action_settings_changed";
+    public static final String RANDOM_REFRESH = "action_random_refresh";
   }
 
   public static final class EXTRA {

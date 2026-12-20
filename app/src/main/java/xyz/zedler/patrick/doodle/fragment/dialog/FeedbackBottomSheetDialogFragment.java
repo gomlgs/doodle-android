@@ -24,6 +24,7 @@ import android.content.DialogInterface;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
+import android.util.Log;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.View.OnClickListener;
@@ -107,10 +108,14 @@ public class FeedbackBottomSheetDialogFragment extends BaseBottomSheetDialogFrag
       try {
         startActivity(goToMarket);
       } catch (ActivityNotFoundException e) {
-        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(
-            "http://play.google.com/store/apps/details?id="
-                + requireActivity().getApplicationContext().getPackageName()
-        )));
+        try {
+          startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(
+              "https://play.google.com/store/apps/details?id="
+                  + requireActivity().getApplicationContext().getPackageName()
+          )));
+        } catch (ActivityNotFoundException ex) {
+          Log.w(TAG, "No activity found to open Play Store link", ex);
+        }
       }
       dismiss();
     } else if (id == R.id.linear_feedback_email) {
@@ -122,10 +127,18 @@ public class FeedbackBottomSheetDialogFragment extends BaseBottomSheetDialogFrag
                   + "?subject=" + Uri.encode("Feedback@Doodle")
           )
       );
-      startActivity(Intent.createChooser(intent, getString(R.string.action_send_feedback)));
+      try {
+        startActivity(Intent.createChooser(intent, getString(R.string.action_send_feedback)));
+      } catch (ActivityNotFoundException e) {
+        Log.w(TAG, "No activity found to send email", e);
+      }
       dismiss();
     } else if (id == R.id.linear_feedback_github) {
-      startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(getString(R.string.app_github))));
+      try {
+        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(getString(R.string.app_github))));
+      } catch (ActivityNotFoundException e) {
+        Log.w(TAG, "No activity found to open GitHub", e);
+      }
       dismiss();
     } else if (id == R.id.linear_feedback_share) {
       ResUtil.share(requireContext(), R.string.msg_share);
@@ -135,6 +148,9 @@ public class FeedbackBottomSheetDialogFragment extends BaseBottomSheetDialogFrag
 
   @Override
   public void applyBottomInset(int bottom) {
+    if (binding == null) {
+      return;
+    }
     LayoutParams params = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
     params.setMargins(0, 0, 0, bottom);
     binding.linearFeedbackContainer.setLayoutParams(params);

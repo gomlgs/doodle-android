@@ -36,7 +36,7 @@ import com.google.android.material.snackbar.Snackbar;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
-import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import xyz.zedler.patrick.doodle.R;
 import xyz.zedler.patrick.doodle.activity.MainActivity;
@@ -51,7 +51,7 @@ public class LogFragment extends BaseFragment implements OnClickListener {
 
   private FragmentLogBinding binding;
   private MainActivity activity;
-  private final Executor backgroundExecutor = Executors.newSingleThreadExecutor();
+  private final ExecutorService backgroundExecutor = Executors.newSingleThreadExecutor();
 
   @Override
   public View onCreateView(
@@ -65,6 +65,12 @@ public class LogFragment extends BaseFragment implements OnClickListener {
   public void onDestroyView() {
     super.onDestroyView();
     binding = null;
+  }
+
+  @Override
+  public void onDestroy() {
+    super.onDestroy();
+    backgroundExecutor.shutdown();
   }
 
   @Override
@@ -88,7 +94,11 @@ public class LogFragment extends BaseFragment implements OnClickListener {
       performHapticClick();
       if (id == R.id.action_reload) {
         ViewUtil.startIcon(item.getIcon());
-        loadLogcat(log -> binding.textLog.setText(log));
+        loadLogcat(log -> {
+          if (binding != null) {
+            binding.textLog.setText(log);
+          }
+        });
       }
       return true;
     });
@@ -100,7 +110,15 @@ public class LogFragment extends BaseFragment implements OnClickListener {
     );
 
     new Handler(Looper.getMainLooper()).postDelayed(
-        () -> loadLogcat(log -> binding.textLog.setText(log)), 10
+        () -> {
+          if (isAdded() && binding != null) {
+            loadLogcat(log -> {
+              if (binding != null) {
+                binding.textLog.setText(log);
+              }
+            });
+          }
+        }, 10
     );
   }
 
@@ -115,10 +133,12 @@ public class LogFragment extends BaseFragment implements OnClickListener {
     if (id == R.id.button_log_copy) {
       String logcat = binding.textLog.getText().toString();
       ClipboardManager cm = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
-      cm.setPrimaryClip(ClipData.newPlainText(logcat, logcat));
-      activity.showSnackbar(
-          activity.getSnackbar(R.string.msg_copied_to_clipboard, Snackbar.LENGTH_SHORT)
-      );
+      if (cm != null) {
+        cm.setPrimaryClip(ClipData.newPlainText(logcat, logcat));
+        activity.showSnackbar(
+            activity.getSnackbar(R.string.msg_copied_to_clipboard, Snackbar.LENGTH_SHORT)
+        );
+      }
     } else if (id == R.id.button_log_feedback) {
       activity.showFeedbackBottomSheet();
     }
@@ -128,7 +148,9 @@ public class LogFragment extends BaseFragment implements OnClickListener {
     backgroundExecutor.execute(() -> {
       StringBuilder log = new StringBuilder();
       try {
-        Process process = Runtime.getRuntime().exec("logcat -d *:E -t 300 ");
+        Process process = new ProcessBuilder("logcat", "-d", "*:E", "-t", "300")
+            .redirectErrorStream(true)
+            .start();
         try (BufferedReader bufferedReader = new BufferedReader(
             new InputStreamReader(process.getInputStream()))) {
           String line;
@@ -138,8 +160,15 @@ public class LogFragment extends BaseFragment implements OnClickListener {
         } finally {
           process.destroy();
         }
-      } catch (IOException ignored) {}
-      activity.runOnUiThread(() -> onLogLoaded.accept(log.toString()));
+      } catch (IOException | SecurityException ignored) {}
+      String result = log.toString().trim();
+      if (activity != null) {
+        activity.runOnUiThread(() -> {
+          if (isAdded() && binding != null) {
+            onLogLoaded.accept(result);
+          }
+        });
+      }
     });
   }
 }

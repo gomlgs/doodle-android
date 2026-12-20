@@ -22,6 +22,7 @@ package xyz.zedler.patrick.doodle.util;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Build;
+import android.os.UserManager;
 import android.util.Log;
 import androidx.preference.PreferenceManager;
 import java.util.Objects;
@@ -32,6 +33,7 @@ import xyz.zedler.patrick.doodle.drawable.SvgDrawable;
 public class PrefsUtil {
 
   private static final String TAG = PrefsUtil.class.getSimpleName();
+  private static final String PREF_DEVICE_PROTECTED_MIGRATED = "device_protected_migrated";
 
   private final Context context;
   private SharedPreferences sharedPrefs;
@@ -45,11 +47,18 @@ public class PrefsUtil {
     Context storageContext;
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
       Context deviceContext = context.createDeviceProtectedStorageContext();
-      boolean success = deviceContext.moveSharedPreferencesFrom(
-          context, context.getPackageName() + "_preferences"
-      );
-      if (!success) {
-        Log.w(TAG, "Failed to migrate shared preferences to storage context");
+      SharedPreferences devicePrefs = PreferenceManager.getDefaultSharedPreferences(deviceContext);
+      UserManager userManager = (UserManager) context.getSystemService(Context.USER_SERVICE);
+      boolean isUserUnlocked = userManager == null || userManager.isUserUnlocked();
+      if (isUserUnlocked && !devicePrefs.getBoolean(PREF_DEVICE_PROTECTED_MIGRATED, false)) {
+        try {
+          deviceContext.moveSharedPreferencesFrom(
+              context, context.getPackageName() + "_preferences"
+          );
+          devicePrefs.edit().putBoolean(PREF_DEVICE_PROTECTED_MIGRATED, true).apply();
+        } catch (Exception e) {
+          Log.w(TAG, "Failed to migrate shared preferences to device-protected storage", e);
+        }
       }
       storageContext = deviceContext;
     } else {

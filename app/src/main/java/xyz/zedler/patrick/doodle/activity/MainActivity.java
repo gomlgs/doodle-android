@@ -32,8 +32,6 @@ import android.content.pm.PackageManager.NameNotFoundException;
 import android.content.pm.PackageManager.PackageInfoFlags;
 import android.content.pm.ResolveInfo;
 import android.content.res.ColorStateList;
-import android.content.res.Configuration;
-import android.content.res.Resources;
 import android.os.Build;
 import android.os.Build.VERSION;
 import android.os.Build.VERSION_CODES;
@@ -42,6 +40,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 import android.view.View;
+import androidx.activity.EdgeToEdge;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
@@ -106,36 +105,13 @@ public class MainActivity extends AppCompatActivity {
     sharedPrefs = new PrefsUtil(this).checkForMigrations().getSharedPrefs();
 
     // DARK MODE
-
     int modeNight = sharedPrefs.getInt(PREF.UI_MODE, DEF.UI_MODE);
-    int uiMode = getResources().getConfiguration().uiMode;
-    switch (modeNight) {
-      case AppCompatDelegate.MODE_NIGHT_NO:
-        uiMode = Configuration.UI_MODE_NIGHT_NO;
-        break;
-      case AppCompatDelegate.MODE_NIGHT_YES:
-        uiMode = Configuration.UI_MODE_NIGHT_YES;
-        break;
-    }
     AppCompatDelegate.setDefaultNightMode(modeNight);
-
-    // APPLY CONFIG TO RESOURCES
-
-    // base
-    Resources resBase = getBaseContext().getResources();
-    Configuration configBase = resBase.getConfiguration();
-    configBase.uiMode = uiMode;
-    resBase.updateConfiguration(configBase, resBase.getDisplayMetrics());
-    // app
-    Resources resApp = getApplicationContext().getResources();
-    Configuration configApp = resApp.getConfiguration();
-    // Don't set uiMode here, won't let FOLLOW_SYSTEM apply correctly
-    resApp.updateConfiguration(configApp, getResources().getDisplayMetrics());
 
     UiUtil.setTheme(this, sharedPrefs);
 
-    Bundle bundleInstanceState = getIntent().getBundleExtra(EXTRA.INSTANCE_STATE);
-    super.onCreate(bundleInstanceState != null ? bundleInstanceState : savedInstanceState);
+    super.onCreate(savedInstanceState);
+    EdgeToEdge.enable(this);
 
     binding = ActivityMainBinding.inflate(getLayoutInflater());
     setContentView(binding.getRoot());
@@ -147,9 +123,12 @@ public class MainActivity extends AppCompatActivity {
 
     wallpaperPickerLauncher = registerForActivityResult(
         new ActivityResultContracts.StartActivityForResult(),
-        result -> setFabVisibility(
-            result.getResultCode() != Activity.RESULT_OK, true
-        )
+        result -> {
+          boolean running = result.getResultCode() == Activity.RESULT_OK
+              || LiveWallpaperService.isMainEngineRunning();
+          isServiceRunning = running;
+          setFabVisibility(!running, true);
+        }
     );
 
     // Calculate FAB top edge distance to bottom (excluding bottom inset)
@@ -174,6 +153,7 @@ public class MainActivity extends AppCompatActivity {
 
     if (getIntent() != null) {
       if (getIntent().getBooleanExtra(EXTRA.SHOW_FORCE_STOP_REQUEST, false)) {
+        getIntent().removeExtra(EXTRA.SHOW_FORCE_STOP_REQUEST);
         new Handler(Looper.getMainLooper()).postDelayed(this::showForceStopRequest, 200);
       }
     }
@@ -201,14 +181,13 @@ public class MainActivity extends AppCompatActivity {
             WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,
             new ComponentName(getPackageName(), LiveWallpaperService.class.getCanonicalName())
         );
-        intent.putExtra("SET_LOCKSCREEN_WALLPAPER", true);
         wallpaperPickerLauncher.launch(intent);
       } catch (ActivityNotFoundException e) {
         showSnackbar(R.string.msg_preview_missing);
       }
     });
 
-    if (savedInstanceState == null && bundleInstanceState == null) {
+    if (savedInstanceState == null) {
       new Handler(Looper.getMainLooper()).postDelayed(
           this::showInitialBottomSheets, Build.VERSION.SDK_INT >= 31 ? 950 : 0
       );
@@ -230,35 +209,9 @@ public class MainActivity extends AppCompatActivity {
     }
 
     checkIfServiceIsRunning();
+    new Handler(Looper.getMainLooper()).postDelayed(this::checkIfServiceIsRunning, 300);
 
     hapticUtil.setEnabled(HapticUtil.areSystemHapticsTurnedOn(this));
-  }
-
-  @Override
-  protected void attachBaseContext(Context base) {
-    if (runAsSuperClass) {
-      super.attachBaseContext(base);
-    } else {
-      SharedPreferences sharedPrefs = new PrefsUtil(base).checkForMigrations().getSharedPrefs();
-      // Night mode
-      int modeNight = sharedPrefs.getInt(PREF.UI_MODE, DEF.UI_MODE);
-      int uiMode = base.getResources().getConfiguration().uiMode;
-      switch (modeNight) {
-        case AppCompatDelegate.MODE_NIGHT_NO:
-          uiMode = Configuration.UI_MODE_NIGHT_NO;
-          break;
-        case AppCompatDelegate.MODE_NIGHT_YES:
-          uiMode = Configuration.UI_MODE_NIGHT_YES;
-          break;
-      }
-      AppCompatDelegate.setDefaultNightMode(modeNight);
-      // Apply config to resources
-      Resources resources = base.getResources();
-      Configuration config = resources.getConfiguration();
-      config.uiMode = uiMode;
-      resources.updateConfiguration(config, resources.getDisplayMetrics());
-      super.attachBaseContext(base.createConfigurationContext(config));
-    }
   }
 
   @NonNull
@@ -381,27 +334,42 @@ public class MainActivity extends AppCompatActivity {
       long delay, @NonNull Bundle bundle, boolean showForceStopRequest, boolean restoreState
   ) {
     new Handler(Looper.getMainLooper()).postDelayed(() -> {
+      if (isFinishing() || isDestroyed()) {
+        return;
+      }
       if (restoreState) {
-        onSaveInstanceState(bundle);
-      }
-      if (VERSION.SDK_INT < VERSION_CODES.S) {
-        finish();
-      }
-      Intent intent = new Intent(this, MainActivity.class);
-      if (restoreState) {
-        intent.putExtra(EXTRA.INSTANCE_STATE, bundle);
-      }
-      if (showForceStopRequest) {
-        intent.putExtra(EXTRA.SHOW_FORCE_STOP_REQUEST, true);
-      }
-      startActivity(intent);
-      if (VERSION.SDK_INT >= VERSION_CODES.S) {
-        finish();
-      }
-      if (UiUtil.areAnimationsEnabled(this)) {
-        overridePendingTransition(R.anim.fade_in_restart, R.anim.fade_out_restart);
+        Intent currentIntent = getIntent();
+        if (currentIntent != null) {
+          if (showForceStopRequest) {
+            currentIntent.putExtra(EXTRA.SHOW_FORCE_STOP_REQUEST, true);
+          }
+          if (!bundle.isEmpty()) {
+            currentIntent.putExtra(EXTRA.INSTANCE_STATE, bundle);
+          }
+        }
+        recreate();
       } else {
-        overridePendingTransition(0, 0);
+        Intent intent = new Intent(this, MainActivity.class);
+        if (showForceStopRequest) {
+          intent.putExtra(EXTRA.SHOW_FORCE_STOP_REQUEST, true);
+        }
+        startActivity(intent);
+        finish();
+        if (VERSION.SDK_INT >= VERSION_CODES.UPSIDE_DOWN_CAKE) {
+          if (UiUtil.areAnimationsEnabled(this)) {
+            overrideActivityTransition(
+                OVERRIDE_TRANSITION_CLOSE, R.anim.fade_in_restart, R.anim.fade_out_restart
+            );
+          } else {
+            overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0);
+          }
+        } else {
+          if (UiUtil.areAnimationsEnabled(this)) {
+            overridePendingTransition(R.anim.fade_in_restart, R.anim.fade_out_restart);
+          } else {
+            overridePendingTransition(0, 0);
+          }
+        }
       }
     }, delay);
   }

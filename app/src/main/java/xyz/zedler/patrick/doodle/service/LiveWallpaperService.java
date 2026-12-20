@@ -36,6 +36,7 @@ import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
+import android.hardware.display.DisplayManager;
 import android.os.Build;
 import android.os.Build.VERSION;
 import android.os.Build.VERSION_CODES;
@@ -50,10 +51,11 @@ import android.view.Display;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.View;
-import android.view.WindowManager;
 import androidx.interpolator.view.animation.FastOutSlowInInterpolator;
 import java.util.LinkedList;
 import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.CopyOnWriteArraySet;
 import xyz.zedler.patrick.doodle.Constants;
 import xyz.zedler.patrick.doodle.Constants.ACTION;
 import xyz.zedler.patrick.doodle.Constants.DEF;
@@ -81,40 +83,18 @@ public class LiveWallpaperService extends WallpaperService {
   @SuppressLint("StaticFieldLeak")
   private static UserAwareEngine nonPreviewEngineInstance = null;
 
-  private BroadcastReceiver receiver;
-  private boolean isReceiverRegistered = false;
+  private BroadcastReceiver systemReceiver;
+  private BroadcastReceiver internalReceiver;
+  private boolean isSystemReceiverRegistered = false;
+  private boolean isInternalReceiverRegistered = false;
 
   private boolean isScreenOn;
   private String userPresence;
-  private ScreenStateListener screenStateListener;
-  private UserPresenceListener userPresenceListener;
-  private RefreshListener refreshListener;
-  private ConfigListener configListener;
+  private final Set<UserAwareEngine> activeEngines = new CopyOnWriteArraySet<>();
 
   private boolean isPowerSaveMode;
   private PowerManager powerManager;
   private KeyguardManager keyguardManager;
-
-  private interface ScreenStateListener {
-
-    void onScreenStateChange(boolean screenOn);
-  }
-
-  private interface UserPresenceListener {
-
-    void onPresenceChange(String presence);
-  }
-
-  private interface RefreshListener {
-
-    void onRefreshTheme(boolean designMightHaveChanged);
-    void onRefreshSettings();
-  }
-
-  private interface ConfigListener {
-
-    void onConfigChanged();
-  }
 
   @SuppressLint("UnspecifiedRegisterReceiverFlag")
   @Override
@@ -123,12 +103,13 @@ public class LiveWallpaperService extends WallpaperService {
 
     serviceInstance = this;
 
-    keyguardManager = (KeyguardManager)  getSystemService(Context.KEYGUARD_SERVICE);
+    keyguardManager = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
     powerManager = (PowerManager) getSystemService(Context.POWER_SERVICE);
 
-    isPowerSaveMode = powerManager.isPowerSaveMode();
+    isPowerSaveMode = powerManager != null && powerManager.isPowerSaveMode();
 
-    receiver = new BroadcastReceiver() {
+    systemReceiver = new BroadcastReceiver() {
+      @Override
       public void onReceive(Context context, Intent intent) {
         if (intent == null || intent.getAction() == null) {
           return;
@@ -146,53 +127,87 @@ public class LiveWallpaperService extends WallpaperService {
             setUserPresence(USER_PRESENCE.UNLOCKED);
             break;
           case Intent.ACTION_CONFIGURATION_CHANGED:
-            if (configListener != null) {
-              configListener.onConfigChanged();
+            for (UserAwareEngine engine : activeEngines) {
+              engine.onConfigChanged();
             }
             break;
           case PowerManager.ACTION_POWER_SAVE_MODE_CHANGED:
             if (powerManager != null) {
               isPowerSaveMode = powerManager.isPowerSaveMode();
             }
-            break;
-          case ACTION.THEME_AND_DESIGN_CHANGED:
-            if (refreshListener != null) {
-              refreshListener.onRefreshTheme(true);
-            }
-            break;
-          case ACTION.THEME_CHANGED:
-            if (refreshListener != null) {
-              refreshListener.onRefreshTheme(false);
-            }
-            break;
-          case ACTION.SETTINGS_CHANGED:
-            if (refreshListener != null) {
-              refreshListener.onRefreshSettings();
+            for (UserAwareEngine engine : activeEngines) {
+              engine.updateTiltListenerState();
             }
             break;
         }
       }
     };
 
-    if (!isReceiverRegistered) {
-      IntentFilter filter = new IntentFilter();
-      filter.addAction(Intent.ACTION_USER_PRESENT);
-      filter.addAction(Intent.ACTION_SCREEN_OFF);
-      filter.addAction(Intent.ACTION_SCREEN_ON);
-      filter.addAction(Intent.ACTION_CONFIGURATION_CHANGED);
-      filter.addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED);
-      filter.addAction(ACTION.THEME_AND_DESIGN_CHANGED);
-      filter.addAction(ACTION.THEME_CHANGED);
-      filter.addAction(ACTION.SETTINGS_CHANGED);
+    internalReceiver = new BroadcastReceiver() {
+      @Override
+      public void onReceive(Context context, Intent intent) {
+        if (intent == null || intent.getAction() == null) {
+          return;
+        }
+        switch (intent.getAction()) {
+          case ACTION.THEME_AND_DESIGN_CHANGED:
+            for (UserAwareEngine engine : activeEngines) {
+              engine.onRefreshTheme(true);
+            }
+            break;
+          case ACTION.THEME_CHANGED:
+            for (UserAwareEngine engine : activeEngines) {
+              engine.onRefreshTheme(false);
+            }
+            break;
+          case ACTION.SETTINGS_CHANGED:
+            for (UserAwareEngine engine : activeEngines) {
+              engine.onRefreshSettings();
+            }
+            break;
+          case ACTION.RANDOM_REFRESH:
+            for (UserAwareEngine engine : activeEngines) {
+              engine.onScheduledRandomRefresh();
+            }
+            break;
+        }
+      }
+    };
+
+    if (!isSystemReceiverRegistered) {
+      IntentFilter systemFilter = new IntentFilter();
+      systemFilter.addAction(Intent.ACTION_USER_PRESENT);
+      systemFilter.addAction(Intent.ACTION_SCREEN_OFF);
+      systemFilter.addAction(Intent.ACTION_SCREEN_ON);
+      systemFilter.addAction(Intent.ACTION_CONFIGURATION_CHANGED);
+      systemFilter.addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED);
       try {
         if (VERSION.SDK_INT >= VERSION_CODES.TIRAMISU) {
-          registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED);
+          registerReceiver(systemReceiver, systemFilter, Context.RECEIVER_EXPORTED);
         } else {
-          registerReceiver(receiver, filter);
+          registerReceiver(systemReceiver, systemFilter);
         }
-        isReceiverRegistered = true;
+        isSystemReceiverRegistered = true;
       } catch (Exception e) {
-        Log.e(TAG, "onCreate", e);
+        Log.e(TAG, "onCreate: systemReceiver", e);
+      }
+    }
+
+    if (!isInternalReceiverRegistered) {
+      IntentFilter internalFilter = new IntentFilter();
+      internalFilter.addAction(ACTION.THEME_AND_DESIGN_CHANGED);
+      internalFilter.addAction(ACTION.THEME_CHANGED);
+      internalFilter.addAction(ACTION.SETTINGS_CHANGED);
+      internalFilter.addAction(ACTION.RANDOM_REFRESH);
+      try {
+        if (VERSION.SDK_INT >= VERSION_CODES.TIRAMISU) {
+          registerReceiver(internalReceiver, internalFilter, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+          registerReceiver(internalReceiver, internalFilter);
+        }
+        isInternalReceiverRegistered = true;
+      } catch (Exception e) {
+        Log.e(TAG, "onCreate: internalReceiver", e);
       }
     }
   }
@@ -201,14 +216,23 @@ public class LiveWallpaperService extends WallpaperService {
   public void onDestroy() {
     super.onDestroy();
 
-    if (isReceiverRegistered) {
+    if (isSystemReceiverRegistered) {
       try {
-        unregisterReceiver(receiver);
-        isReceiverRegistered = false;
+        unregisterReceiver(systemReceiver);
+        isSystemReceiverRegistered = false;
       } catch (Exception e) {
-        Log.e(TAG, "onDestroy", e);
+        Log.e(TAG, "onDestroy: systemReceiver", e);
       }
     }
+    if (isInternalReceiverRegistered) {
+      try {
+        unregisterReceiver(internalReceiver);
+        isInternalReceiverRegistered = false;
+      } catch (Exception e) {
+        Log.e(TAG, "onDestroy: internalReceiver", e);
+      }
+    }
+    activeEngines.clear();
     serviceInstance = null;
   }
 
@@ -232,28 +256,28 @@ public class LiveWallpaperService extends WallpaperService {
   }
 
   /**
-   * Notifies the registered listener about screen state changes (only two states)
+   * Notifies all active engines about screen state changes (only two states)
    */
   private void setScreenState(boolean screenOn) {
     if (isScreenOn == screenOn) {
       return;
     }
     isScreenOn = screenOn;
-    if (screenStateListener != null) {
-      screenStateListener.onScreenStateChange(screenOn);
+    for (UserAwareEngine engine : activeEngines) {
+      engine.onScreenStateChange(screenOn);
     }
   }
 
   /**
-   * Notifies the registered listener about user presence changes (more precise than screen state)
+   * Notifies all active engines about user presence changes (more precise than screen state)
    */
   private void setUserPresence(String presence) {
     if (presence.equals(userPresence)) {
       return;
     }
     userPresence = presence;
-    if (userPresenceListener != null) {
-      userPresenceListener.onPresenceChange(presence);
+    for (UserAwareEngine engine : activeEngines) {
+      engine.onPresenceChange(presence);
     }
   }
 
@@ -282,8 +306,7 @@ public class LiveWallpaperService extends WallpaperService {
 
   // ENGINE
 
-  private class UserAwareEngine extends Engine
-      implements UserPresenceListener, ScreenStateListener, RefreshListener, ConfigListener {
+  private class UserAwareEngine extends Engine {
 
     private static final int SWIPE_INTENSITY_FACTOR = 100;
     private static final int TILT_INTENSITY_FACTOR = 5;
@@ -291,6 +314,8 @@ public class LiveWallpaperService extends WallpaperService {
 
     private Context context;
     private SharedPreferences sharedPrefs;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private Runnable screenOffRunnable;
 
     // General rendering
     private boolean useGpu;
@@ -299,11 +324,10 @@ public class LiveWallpaperService extends WallpaperService {
     private boolean isPreview;
     private boolean usedGlitchWorkaround;
     private boolean pendingScreenOffDelay;
-    private float fps;
+    private float fps = 60f;
     private int screenRotation;
     private int screenOffDelay;
     private long lastFrameDraw;
-    private Display display;
 
     // Appearance
     private SvgDrawable svgDrawable;
@@ -404,14 +428,11 @@ public class LiveWallpaperService extends WallpaperService {
         public void onAccuracyChanged(Sensor sensor, int accuracy) {}
       };
 
-      WindowManager windowManager = ((WindowManager) getSystemService(Context.WINDOW_SERVICE));
-      display = windowManager.getDefaultDisplay();
-      fps = display.getRefreshRate();
-      screenRotation = display.getRotation();
+      refreshDisplayInfo();
       usedGlitchWorkaround = false;
       pendingScreenOffDelay = false;
 
-      randomUtil = new RandomUtil(force -> {
+      randomUtil = new RandomUtil(context, sharedPrefs, force -> {
         // refresh random
         if (randomMode.equals(RANDOM.DAILY) || randomMode.equals(RANDOM.INTERVAL)) {
           if (!isScreenOn || force) {
@@ -420,10 +441,9 @@ public class LiveWallpaperService extends WallpaperService {
             isNewRandomPending = false;
             if (isZoomUnlockEnabled && animZoom()) {
               zoomUnlock = shouldZoomInWhenLocked ? -1 : 1;
-              zoomLauncher = 0; // 1 or 0?
+              zoomLauncher = 0;
             }
             drawFrame(true, null);
-            System.gc();
           } else {
             isNewRandomPending = true;
           }
@@ -441,11 +461,8 @@ public class LiveWallpaperService extends WallpaperService {
       zoomUnlock = shouldZoomInWhenLocked ? -1 : 1;
       animateZoom(0);
 
-      // After all necessary variables have been set
-      screenStateListener = this;
-      userPresenceListener = this;
-      refreshListener = this;
-      configListener = this;
+      // Register after all necessary variables have been initialized
+      activeEngines.add(this);
 
       setTouchEventsEnabled(false);
       setOffsetNotificationsEnabled(true);
@@ -453,9 +470,11 @@ public class LiveWallpaperService extends WallpaperService {
 
     @Override
     public void onDestroy() {
-      if (!isPreview) {
+      activeEngines.remove(this);
+      if (!isPreview && nonPreviewEngineInstance == this) {
         nonPreviewEngineInstance = null;
       }
+      mainHandler.removeCallbacksAndMessages(null);
       if (zoomAnimator != null) {
         zoomAnimator.cancel();
         zoomAnimator.removeAllUpdateListeners();
@@ -466,8 +485,40 @@ public class LiveWallpaperService extends WallpaperService {
         isSensorListenerRegistered = false;
       }
       if (randomUtil != null) {
-        randomUtil.cancel();
+        if (!isPreview && activeEngines.isEmpty()) {
+          randomUtil.cancel();
+        }
         randomUtil = null;
+      }
+      super.onDestroy();
+    }
+
+    private Display getCurrentDisplay() {
+      if (VERSION.SDK_INT >= VERSION_CODES.R) {
+        Context displayCtx = getDisplayContext();
+        if (displayCtx != null) {
+          try {
+            Display display = displayCtx.getDisplay();
+            if (display != null) {
+              return display;
+            }
+          } catch (UnsupportedOperationException ignored) {
+            // Fall back to DisplayManager below
+          }
+        }
+      }
+      DisplayManager displayManager = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
+      return displayManager != null ? displayManager.getDisplay(Display.DEFAULT_DISPLAY) : null;
+    }
+
+    private void refreshDisplayInfo() {
+      Display display = getCurrentDisplay();
+      if (display != null) {
+        float refreshRate = display.getRefreshRate();
+        fps = refreshRate > 0 ? refreshRate : 60f;
+        screenRotation = display.getRotation();
+      } else {
+        fps = 60f;
       }
     }
 
@@ -484,11 +535,7 @@ public class LiveWallpaperService extends WallpaperService {
     @Override
     public void onSurfaceRedrawNeeded(SurfaceHolder holder) {
       int screenRotationOld = screenRotation;
-      if (display == null) {
-        WindowManager windowManager = ((WindowManager) getSystemService(Context.WINDOW_SERVICE));
-        display = windowManager.getDefaultDisplay();
-      }
-      screenRotation = display.getRotation();
+      refreshDisplayInfo();
       if (screenRotation != screenRotationOld) {
         accelerationValues = null;
         updateOffset(true, null);
@@ -516,6 +563,7 @@ public class LiveWallpaperService extends WallpaperService {
     @Override
     public void onVisibilityChanged(boolean visible) {
       isVisible = visible;
+      updateTiltListenerState();
       if (!visible) {
         return;
       }
@@ -526,11 +574,7 @@ public class LiveWallpaperService extends WallpaperService {
         loadThemeOnly();
       }
 
-      if (display == null) {
-        WindowManager windowManager = ((WindowManager) getSystemService(Context.WINDOW_SERVICE));
-        display = windowManager.getDefaultDisplay();
-      }
-      fps = display.getRefreshRate();
+      refreshDisplayInfo();
       isRtl = getResources().getConfiguration().getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
 
       if (!wallpaper.isDepthStatic()) {
@@ -597,28 +641,34 @@ public class LiveWallpaperService extends WallpaperService {
       }
     }
 
-    @Override
     public void onPresenceChange(String presence) {
       // everything regarding unlock animation
       switch (presence) {
         case USER_PRESENCE.OFF:
           pendingScreenOffDelay = true;
-          new Handler(Looper.getMainLooper()).postDelayed(() -> {
+          if (screenOffRunnable != null) {
+            mainHandler.removeCallbacks(screenOffRunnable);
+          }
+          screenOffRunnable = () -> {
             if (!pendingScreenOffDelay) {
               return;
             }
             usedGlitchWorkaround = false; // new unlock anim next time
             if (isZoomUnlockEnabled && animZoom()) {
               zoomUnlock = shouldZoomInWhenLocked ? -1 : 1;
-              zoomLauncher = 0; // 1 or 0?
+              zoomLauncher = 0;
             }
             if (!randomMode.equals(RANDOM.OFF) || (isZoomUnlockEnabled && animZoom())) {
               drawFrame(true, null);
             }
-          }, screenOffDelay);
+          };
+          mainHandler.postDelayed(screenOffRunnable, screenOffDelay);
           break;
         case USER_PRESENCE.LOCKED:
           pendingScreenOffDelay = false;
+          if (screenOffRunnable != null) {
+            mainHandler.removeCallbacks(screenOffRunnable);
+          }
           if (isZoomUnlockEnabled && animZoom()) {
             zoomLauncher = 0;
             animateZoom(shouldZoomInWhenLocked ? -0.5f : 0.5f);
@@ -626,6 +676,9 @@ public class LiveWallpaperService extends WallpaperService {
           break;
         case USER_PRESENCE.UNLOCKED:
           pendingScreenOffDelay = false;
+          if (screenOffRunnable != null) {
+            mainHandler.removeCallbacks(screenOffRunnable);
+          }
           if (isVisible && animZoom()) {
             animateZoom(0);
           } else {
@@ -636,7 +689,6 @@ public class LiveWallpaperService extends WallpaperService {
       }
     }
 
-    @Override
     public void onScreenStateChange(boolean screenOn) {
       if (screenOn) {
         if (randomMode.equals(RANDOM.DAILY) || randomMode.equals(RANDOM.INTERVAL)) {
@@ -656,32 +708,38 @@ public class LiveWallpaperService extends WallpaperService {
           isNotifyColorsChangedPending = false;
           notifyColorsChanged();
         }
-        System.gc();
       }
-      setTiltListenerRegistered(screenOn);
+      updateTiltListenerState();
     }
 
-    @Override
+    public void onScheduledRandomRefresh() {
+      if (!isPreview && randomUtil != null
+          && (randomMode.equals(RANDOM.DAILY) || randomMode.equals(RANDOM.INTERVAL))) {
+        randomUtil.changeIfRequired(false);
+      }
+    }
+
     public void onRefreshTheme(boolean designMightHaveChanged) {
       if (designMightHaveChanged) {
         sharedPrefs.edit().remove(PREF.RANDOM_CURRENT).apply();
       }
       loadTheme(designMightHaveChanged, !randomMode.equals(RANDOM.OFF));
+      drawFrame(true, null);
     }
 
-    @Override
     public void onRefreshSettings() {
       loadSettings();
+      updateOffset(true, null);
     }
 
     /**
      * Important for automatic dark mode scheduling, when config changes and screen is off.
      * Also for Android 14, onVisibilityChanged is no longer called when the user changes dark mode.
      */
-    @Override
     public void onConfigChanged() {
       if (isNightMode != isNightMode()) {
         loadThemeOnly();
+        drawFrame(true, null);
       }
     }
 
@@ -735,9 +793,9 @@ public class LiveWallpaperService extends WallpaperService {
       // disables zooming so this must stay enabled!
       // setOffsetNotificationsEnabled(parallaxIntensity != 0);
 
-      // restart tilt listener (if previously enabled) or start it, all only if tilt is enabled
+      // restart tilt listener (if previously enabled) or start it only if visible & screen on
       setTiltListenerRegistered(false);
-      setTiltListenerRegistered(true);
+      updateTiltListenerState();
 
       // SIZE
 
@@ -800,7 +858,7 @@ public class LiveWallpaperService extends WallpaperService {
             notifyColorsChanged();
             // Third time to be sure that the new colors are applied correctly
             if (isMin14 && !isScreenOn) {
-              new Handler(Looper.getMainLooper()).postDelayed(
+              mainHandler.postDelayed(
                   this::notifyColorsChanged, 1200
               );
             } else if (isMin14) {
@@ -992,13 +1050,17 @@ public class LiveWallpaperService extends WallpaperService {
     }
 
     /**
-     * Registers or unregisters the acceleration event listener dependent of the current config.
+     * Registers or unregisters the acceleration event listener based on visibility, screen state, and config.
      */
+    public void updateTiltListenerState() {
+      setTiltListenerRegistered(isVisible && isScreenOn && isTiltEnabled && animTilt());
+    }
+
     private void setTiltListenerRegistered(boolean registered) {
-      if (accelerometer == null) {
+      if (accelerometer == null || sensorManager == null) {
         return;
       }
-      if (registered && !isSensorListenerRegistered && isTiltEnabled) {
+      if (registered && !isSensorListenerRegistered && isTiltEnabled && animTilt()) {
         // SENSOR_DELAY_GAME = 20000
         // SENSOR_DELAY_UI = 66667
         sensorManager.registerListener(sensorListener, accelerometer, tiltRefreshRate);
@@ -1060,6 +1122,9 @@ public class LiveWallpaperService extends WallpaperService {
      */
     @SuppressWarnings("SuspiciousNameCombination")
     private void updateOffset(boolean force, String source) {
+      if (svgDrawable == null) {
+        return;
+      }
       float xOffset = isSwipeEnabled ? offsetX * swipeIntensity * SWIPE_INTENSITY_FACTOR : 0;
 
       int tiltFactor = isTiltEnabled ? tiltIntensity * TILT_INTENSITY_FACTOR : 0;

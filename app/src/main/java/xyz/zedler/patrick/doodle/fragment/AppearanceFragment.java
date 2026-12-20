@@ -63,6 +63,8 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import xyz.zedler.patrick.doodle.Constants;
 import xyz.zedler.patrick.doodle.Constants.DEF;
@@ -118,6 +120,7 @@ public class AppearanceFragment extends BaseFragment
   private java.text.DateFormat dateFormatPref, dateFormatDisplay;
   private AlertDialog dialogIntervals;
   private int selectedIntervalIndex;
+  private final ExecutorService wallpaperExecutor = Executors.newSingleThreadExecutor();
 
   @Override
   public View onCreateView(
@@ -131,6 +134,12 @@ public class AppearanceFragment extends BaseFragment
   public void onDestroyView() {
     super.onDestroyView();
     binding = null;
+  }
+
+  @Override
+  public void onDestroy() {
+    super.onDestroy();
+    wallpaperExecutor.shutdown();
   }
 
   @Override
@@ -160,60 +169,64 @@ public class AppearanceFragment extends BaseFragment
       if (getViewUtil().isClickDisabled(v.getId())) {
         return;
       }
-      WallpaperManager manager = WallpaperManager.getInstance(activity);
-      SharedPreferences sharedPrefs = getSharedPrefs();
-      BaseWallpaper wallpaper = Constants.getWallpaper(
-          sharedPrefs.getString(PREF.WALLPAPER, DEF.WALLPAPER)
+      performHapticClick();
+      final boolean nightMode = isWallpaperNightMode();
+      final int width = UiUtil.getDisplayWidth(activity);
+      final int height = UiUtil.getDisplayHeight(activity);
+      final SharedPreferences sharedPrefs = getSharedPrefs();
+      final String wallpaperName = sharedPrefs.getString(PREF.WALLPAPER, DEF.WALLPAPER);
+      final float scale = sharedPrefs.getFloat(
+          PREF.SCALE, SvgDrawable.getDefaultScale(requireContext())
       );
-      int variantIndex = sharedPrefs.getInt(
-          Constants.VARIANT_PREFIX + wallpaper.getName(), 0
-      );
-      // This method is more efficient
-      if (variantIndex >= wallpaper.getVariants().length
-          || variantIndex >= wallpaper.getDarkVariants().length) {
-        variantIndex = 0;
-      }
+      final android.content.Context appContext = activity.getApplicationContext();
 
-      WallpaperVariant variant;
-      SvgDrawable svgDrawable;
-      if (isWallpaperNightMode()) {
-        variant = wallpaper.getDarkVariants()[variantIndex];
-        svgDrawable = wallpaper.getPreparedSvg(
-            new SvgDrawable(activity, variant.getSvgResId()), variantIndex, true
+      wallpaperExecutor.execute(() -> {
+        WallpaperManager manager = WallpaperManager.getInstance(appContext);
+        BaseWallpaper wallpaper = Constants.getWallpaper(wallpaperName);
+        int variantIndex = sharedPrefs.getInt(
+            Constants.VARIANT_PREFIX + wallpaper.getName(), 0
         );
-      } else {
-        variant = wallpaper.getVariants()[variantIndex];
-        svgDrawable = wallpaper.getPreparedSvg(
-            new SvgDrawable(activity, variant.getSvgResId()), variantIndex, false
-        );
-      }
-      if (svgDrawable == null) {
-        // Prevent NullPointerExceptions
-        svgDrawable = wallpaper.getPreparedSvg(
-            new SvgDrawable(activity, R.raw.wallpaper_pixel1), 1, false
-        );
-      }
+        if (variantIndex >= wallpaper.getVariants().length
+            || variantIndex >= wallpaper.getDarkVariants().length) {
+          variantIndex = 0;
+        }
 
-      float scale = getSharedPrefs().getFloat(
-          PREF.SCALE, SvgDrawable.getDefaultScale(getContext())
-      );
-      svgDrawable.setScale(scale);
+        WallpaperVariant variant;
+        SvgDrawable svgDrawable;
+        if (nightMode) {
+          variant = wallpaper.getDarkVariants()[variantIndex];
+          svgDrawable = wallpaper.getPreparedSvg(
+              new SvgDrawable(appContext, variant.getSvgResId()), variantIndex, true
+          );
+        } else {
+          variant = wallpaper.getVariants()[variantIndex];
+          svgDrawable = wallpaper.getPreparedSvg(
+              new SvgDrawable(appContext, variant.getSvgResId()), variantIndex, false
+          );
+        }
+        if (svgDrawable == null) {
+          svgDrawable = wallpaper.getPreparedSvg(
+              new SvgDrawable(appContext, R.raw.wallpaper_pixel1), 1, false
+          );
+        }
+        svgDrawable.setScale(scale);
 
-      Bitmap bitmap = Bitmap.createBitmap(
-          UiUtil.getDisplayWidth(activity),
-          UiUtil.getDisplayHeight(activity),
-          Bitmap.Config.ARGB_8888
-      );
-      Canvas canvas = new Canvas(bitmap);
-      svgDrawable.draw(canvas);
-      try {
-        manager.setBitmap(bitmap);
-        new Handler(Looper.getMainLooper()).postDelayed(
-            () -> activity.checkIfServiceIsRunning(), 300
-        );
-      } catch (IOException e) {
-        Log.e(TAG, "onViewCreated: ", e);
-      }
+        Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        try {
+          Canvas canvas = new Canvas(bitmap);
+          svgDrawable.draw(canvas);
+          manager.setBitmap(bitmap);
+          new Handler(Looper.getMainLooper()).postDelayed(() -> {
+            if (isAdded() && activity != null) {
+              activity.checkIfServiceIsRunning();
+            }
+          }, 300);
+        } catch (IOException e) {
+          Log.e(TAG, "onViewCreated: setBitmap failed", e);
+        } finally {
+          bitmap.recycle();
+        }
+      });
     });
 
     int idNightMode;
@@ -301,7 +314,8 @@ public class AppearanceFragment extends BaseFragment
     );
 
     setUpDesignSelections();
-    randomList = getSharedPrefs().getStringSet(PREF.RANDOM_LIST, DEF.RANDOM_LIST);
+    Set<String> storedRandomList = getSharedPrefs().getStringSet(PREF.RANDOM_LIST, DEF.RANDOM_LIST);
+    randomList = storedRandomList != null ? new HashSet<>(storedRandomList) : new HashSet<>(DEF.RANDOM_LIST);
 
     if (!randomMode.equals(RANDOM.OFF)) {
       refreshDesignSelections();
@@ -475,7 +489,7 @@ public class AppearanceFragment extends BaseFragment
                   return;
                 }
                 randomList = new HashSet<>(Arrays.asList(Constants.getAllWallpapers()));
-                getSharedPrefs().edit().putStringSet(PREF.RANDOM_LIST, randomList).apply();
+                getSharedPrefs().edit().putStringSet(PREF.RANDOM_LIST, new HashSet<>(randomList)).apply();
                 refreshDesignSelections();
                 if (!randomMode.equals(RANDOM.OFF)) {
                   activity.requestSettingsRefresh();
@@ -539,7 +553,7 @@ public class AppearanceFragment extends BaseFragment
             } else {
               randomList.remove(wallpaper.getName());
             }
-            getSharedPrefs().edit().putStringSet(PREF.RANDOM_LIST, randomList).apply();
+            getSharedPrefs().edit().putStringSet(PREF.RANDOM_LIST, new HashSet<>(randomList)).apply();
             activity.requestThemeRefresh(true);
             ViewUtil.startIcon(binding.imageAppearanceWallpaper);
             card.startCheckedIcon();
